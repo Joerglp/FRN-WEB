@@ -1,7 +1,13 @@
-# GPU-Box (192.0.0.17)
+# GPU-Box (Whisper, ECAPA, Piper, XTTS)
+
+In den Beispielen steht `BENUTZER@GPU-BOX` fuer den SSH-Zugang zur Box (Benutzer
+und Adresse sind installationsabhaengig) und `~` fuer dessen Home-Verzeichnis.
+Pfade wie `~/whisper_server.py` und `~/whisper-env` sind der Stand der
+Referenz-Installation, keine feste Vorgabe; Dienstnamen und Ports stehen in
+den jeweiligen systemd-Units.
 
 `whisper_server.py` ist der Dienst, der auf der GPU-Box unter
-`/home/administrator/whisper_server.py` laeuft (systemd `whisper-api.service`,
+`~/whisper_server.py` laeuft (systemd `whisper-api.service`,
 Port 9001). Die Datei hier ist die Arbeitskopie im Repo — die Box ist die
 Produktion, das Repo nur die Sicherung.
 
@@ -30,9 +36,9 @@ Gemessener Modellvergleich (30 Archiv-Aufnahmen, je mit Hotwords):
 ## Einspielen
 
 ```bash
-ssh administrator@192.0.0.17 'cp -a ~/whisper_server.py ~/whisper_server.py.bak-$(date +%Y%m%d-%H%M%S)'
-scp gpubox/whisper_server.py administrator@192.0.0.17:whisper_server.py
-ssh administrator@192.0.0.17 'sudo systemctl restart whisper-api && sleep 40 && curl -s localhost:9001/health'
+ssh BENUTZER@GPU-BOX 'cp -a ~/whisper_server.py ~/whisper_server.py.bak-$(date +%Y%m%d-%H%M%S)'
+scp gpubox/whisper_server.py BENUTZER@GPU-BOX:whisper_server.py
+ssh BENUTZER@GPU-BOX 'sudo systemctl restart whisper-api && sleep 40 && curl -s localhost:9001/health'
 ```
 
 Die Unit setzt `WHISPER_MODEL=large-v3` — nach dem Neustart laeuft also
@@ -46,7 +52,7 @@ ihre Kommandozeile das Muster enthaelt (Exit 255). Muster als
 
 ## Sprecher-Erkennung: ECAPA statt Resemblyzer (2026-09-18)
 
-`ecapa_server.py` laeuft auf der Box als `/home/administrator/ecapa_server.py`
+`ecapa_server.py` laeuft auf der Box als `~/ecapa_server.py`
 im venv `~/ecapa-env` (SpeechBrain `spkrec-ecapa-voxceleb`, CPU, **Port 9005**).
 Der alte Resemblyzer-Dienst (`speaker_id_server.py`, systemd
 `speaker-id-api.service`, Port 9004) laeuft unveraendert weiter, wird vom Pi
@@ -69,18 +75,18 @@ Warum der Wechsel (gemessen an Archiv-Aufnahmen):
 Einspielen:
 
 ```bash
-scp gpubox/ecapa_server.py administrator@192.0.0.17:ecapa_server.py
-ssh administrator@192.0.0.17 "pkill -f '[e]capa_server.py'"
-ssh administrator@192.0.0.17 "~/ecapa_watchdog.sh && sleep 40 && curl -s localhost:9005/health"
+scp gpubox/ecapa_server.py BENUTZER@GPU-BOX:ecapa_server.py
+ssh BENUTZER@GPU-BOX "pkill -f '[e]capa_server.py'"
+ssh BENUTZER@GPU-BOX "~/ecapa_watchdog.sh && sleep 40 && curl -s localhost:9005/health"
 ```
 
 ## Piper: mehrere deutsche Stimmen (2026-09-23)
 
 `piper_server.py` (Arbeitskopie hier, Produktion auf der Box als
-`/home/administrator/piper_server.py`, systemd `piper-api.service`, Port 9003)
+`~/piper_server.py`, systemd `piper-api.service`, Port 9003)
 kann jetzt mehrere Modelle statt nur dem einen aus `PIPER_MODEL`:
 
-- Alle `.onnx` in `/home/administrator/piper_models/` stehen zur Auswahl.
+- Alle `.onnx` in `~/piper_models/` stehen zur Auswahl.
 - `POST /tts` nimmt zusaetzlich `voice` (Modellname). Fehlt es oder ist der
   Name unbekannt, bleibt es beim Standardmodell aus `PIPER_MODEL` -- alte
   Aufrufer merken nichts.
@@ -105,8 +111,8 @@ config.json, einstellbar im Reiter Sprachausgabe). Leer = Standard der Box.
 **Einspielen** (sudo verlangt auf der Box ein Passwort, also nicht von hier):
 
 ```bash
-scp gpubox/piper_server.py administrator@192.0.0.17:piper_server.py
-ssh administrator@192.0.0.17 'sudo systemctl restart piper-api && sleep 20 && curl -s localhost:9003/voices'
+scp gpubox/piper_server.py BENUTZER@GPU-BOX:piper_server.py
+ssh BENUTZER@GPU-BOX 'sudo systemctl restart piper-api && sleep 20 && curl -s localhost:9003/voices'
 ```
 
 ## XTTS stueckweise (2026-09-27)

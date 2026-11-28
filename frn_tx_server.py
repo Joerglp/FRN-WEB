@@ -2968,7 +2968,7 @@ class TXServer:
         (im Speicher, ohne temporaere Datei -- fuer die Fenster-Analyse in
         _find_speaker_split). None bei Fehler/nicht erreichbar."""
         cfg = self._speaker_id_cfg()
-        url = (cfg.get("server_url") or "http://192.0.0.17:9004/embed").strip()
+        url = (cfg.get("server_url") or "http://192.0.0.17:9005/embed").strip()
         try:
             timeout = aiohttp.ClientTimeout(total=15)
             async with aiohttp.ClientSession(timeout=timeout) as sess:
@@ -4182,8 +4182,7 @@ class TXServer:
                         (11439, "/api/ps", "Sprachmodell (llama.cpp)"),
                         (9002, "/health", "XTTS (Robert-Stimme)"),
                         (9003, "/health", "Piper (Box)"),
-                        (9005, "/health", "ECAPA (Sprecher-Erkennung)"),
-                        (9004, "/health", "Resemblyzer (Sprecher, alt)")]
+                        (9005, "/health", "ECAPA (Sprecher-Erkennung)")]
     # ollama-buv ist im llama.cpp-Betrieb absichtlich aus -> "aus" statt Fehler
     _STATUS_BOX_UNITS = [("llama-buv", "llama.cpp", True),
                          ("whisper-api", "Whisper", True),
@@ -6369,7 +6368,8 @@ class TXServer:
         "(null wenn unbekannt; 'Funker' ist kein Name). text ist der Satz, den Robert der "
         "Person später sagt: indirekte Rede, ohne Anrede, mit dem Vornamen des Absenders oder "
         "'jemand aus der Runde'. Was der Absender über sich sagt, steht mit seinem Namen; was "
-        "er über den Empfänger sagt, in Du-Form.\n"
+        "er über den Empfänger sagt, in Du-Form; was er über Robert sagt ('du funktionierst wieder', "
+        "'du bist zurück'), in Ich-Form, denn Robert spricht den Satz selbst.\n"
         "merken: jemand bittet Robert, sich selbst etwas zu merken. text ist nur der Inhalt "
         "als ein Satz mit Namen, Zeitangaben wörtlich; an und von sind null.\n"
         "Nicht aufnehmen: Nachrichten, die Robert selbst gerade zugestellt hat (seine Zeile "
@@ -7288,15 +7288,15 @@ class TXServer:
             for n in erwaehnt[:3]:
                 l = erk.get(n)
                 if l:
-                    teile.append(f"{n}: heute {len(l)}x an der Stimme erkannt, erstmals "
+                    teile.append(f"{n}: heute {len(l)}x gehoert, erstmals "
                                  f"{datetime.fromtimestamp(l[0]):%H:%M}, zuletzt {datetime.fromtimestamp(l[-1]):%H:%M} Uhr.")
                 else:
-                    teile.append(f"{n}: heute bisher NICHT an der Stimme erkannt. {offen} Aussendungen heute "
-                                 f"liessen sich keiner Stimme sicher zuordnen -- er kann also trotzdem schon "
-                                 f"dagewesen sein.")
-            return ("Archiv-Stand zu der Frage (aus der Stimmerkennung, nicht lueckenlos): " + " ".join(teile) +
-                    " Antworte auf dieser Grundlage, sag kurz ehrlich, dass du es nach dem Archiv "
-                    "weisst bzw. nicht sicher weisst, und erfinde nichts.")
+                    teile.append(f"{n}: heute bisher nicht gehoert. Bei {offen} Sprüchen heute weisst du nicht, "
+                                 f"von wem sie waren -- er kann also trotzdem schon dagewesen sein.")
+            return ("Stand zu der Frage (nicht lueckenlos): " + " ".join(teile) +
+                    " Antworte auf dieser Grundlage wie jemand, der mitgehoert hat, und sag kurz ehrlich, "
+                    "wenn du es nicht sicher weisst. Erwaehne nie Archiv, Datenbank, Stimmerkennung "
+                    "oder Nachschauen. Erfinde nichts.")
         except Exception as e:
             log.warning("Praesenz-Hinweis: %s", e)
             return ""
@@ -7351,6 +7351,17 @@ class TXServer:
             raw = await self._llm_mistral(bot, system, messages, room_name, trace_ts)
         elif provider == "ollama_cloud":
             raw = await self._llm_ollama_cloud(bot, system, messages, room_name, trace_ts)
+        elif provider == "anthropic":
+            # Claude Haiku als Hauptmodell (26.11., User: "als Hauptversion testen").
+            # Ohne Antwort: bestehende Kette (GPU-Box, dann Mistral/Gemini).
+            raw = await self._llm_anthropic(bot, system, messages, room_name, trace_ts)
+            if not raw:
+                if room_name and trace_ts is not None:
+                    self._debug_trace_get(room_name, trace_ts).pop("llm_fehler", None)
+                log.warning("KI-Funker: Claude ohne Antwort -- Kette GPU-Box/Ausweich")
+                raw = await self._llm_mit_ausweich(bot, system, messages,
+                                                   room_name=room_name, trace_ts=trace_ts,
+                                                   force_model=force_model)
         else:
             # Schon automatisch gesucht UND etwas gefunden? Dann das Such-
             # werkzeug nicht nochmal anbieten (2026-09-24): das Modell suchte
@@ -7422,8 +7433,18 @@ class TXServer:
             # weg damit, sonst wird der Name-Prefix live vorgelesen.
             name = bot.get("name") or "Robert"
             cleaned = re.sub(r"^\[?\d{1,2}:\d{2}\]\s*", "", cleaned).strip()   # "[19:42] " imitiert
-            cleaned = re.sub(rf"^{re.escape(name)}\s*:\s*", "", cleaned,
+            # Auch "Funker:" (so heissen unbekannte Sprecher im Verlauf; Haiku
+            # imitiert es, 27.11. live vorgelesen) und "Name (du):" wegputzen.
+            cleaned = re.sub(rf"^(?:{re.escape(name)}|Funker)(?:\s*\(du\))?\s*:\s*", "", cleaned,
                              flags=re.IGNORECASE).strip()
+            # Ebenso der Name des Angesprochenen ("Jörg: Klar, ..."): Haiku setzt den
+            # Sprechernamen aus dem Verlauf vorne an (27.11. live vorgelesen).
+            # Nur Namen, die im Verlauf als Sprecher stehen (kein "Ergebnis: 2:1").
+            _sp = {re.sub(r"\s*\(du\)$", "", str(h[1])).strip() for h in (hist or []) if len(h) > 1}
+            _sp = {x for x in _sp if 2 <= len(x) <= 25 and x.lower() != "funker"}
+            if _sp:
+                cleaned = re.sub(r"^(?:" + "|".join(re.escape(x) for x in sorted(_sp, key=len, reverse=True))
+                                 + r")\s*:\s+", "", cleaned, flags=re.IGNORECASE).strip()
             # Emojis raus (werden vorgelesen, Prompt-Verbot reicht nicht immer)
             cleaned = self._EMOJI_RE.sub("", cleaned)
             # Regieanweisungen "*Setzt sich neben ihn.*" raus (10.11., Spielwiese):
@@ -7591,7 +7612,171 @@ class TXServer:
             return await self._llm_mistral(bot, system, messages)
         if provider == "ollama_cloud":
             return await self._llm_ollama_cloud(bot, system, messages)
+        if provider == "anthropic":
+            raw = await self._llm_anthropic(bot, system, messages)
+            if raw:
+                return raw
         return await self._llm_mit_ausweich(dict(bot, ausweich_nach_s=0), system, messages)
+
+    _CLAUDE_USAGE_PFAD = Path(__file__).with_name("claude_usage.json")
+
+    def _claude_usage_buchen(self, u: dict, bot: dict) -> None:
+        """Zaehlt Claude-Token je Tag (claude_usage.json, 90 Tage). Cache-Token
+        werden wie normale Eingabe gezaehlt (leichte Ueberschaetzung)."""
+        try:
+            ein = (int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0)
+                   + int(u.get("cache_read_input_tokens") or 0))
+            aus = int(u.get("output_tokens") or 0)
+            try:
+                d = json.loads(self._CLAUDE_USAGE_PFAD.read_text(encoding="utf-8"))
+            except Exception:
+                d = {}
+            tage = d.setdefault("tage", {})
+            heute = datetime.now().strftime("%Y-%m-%d")
+            t = tage.setdefault(heute, {"anfragen": 0, "ein": 0, "aus": 0})
+            t["anfragen"] += 1
+            t["ein"] += ein
+            t["aus"] += aus
+            for k in sorted(tage)[:-90]:
+                tage.pop(k, None)
+            tmp = self._CLAUDE_USAGE_PFAD.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+            tmp.replace(self._CLAUDE_USAGE_PFAD)
+        except Exception as e:
+            log.warning("Claude-Verbrauch nicht gespeichert: %s", e)
+
+    def _claude_usage_daten(self) -> dict:
+        """Strukturierte Claude-Kosten fuer die KI-Seite (Zeilen, 14-Tage-Verlauf, Hochrechnung)."""
+        try:
+            tage = json.loads(self._CLAUDE_USAGE_PFAD.read_text(encoding="utf-8")).get("tage", {})
+        except Exception:
+            tage = {}
+        b = self.cfg.get("voice", {}).get("bot", {})
+        p_ein = float(b.get("anthropic_preis_ein", 0.10) or 0)
+        p_aus = float(b.get("anthropic_preis_aus", 0.50) or 0)
+        kurs = float(b.get("anthropic_usd_eur", 0.92) or 0)
+        budget = float(b.get("anthropic_budget_eur_monat", 0) or 0)
+        heute = datetime.now().date()
+        def zeile(name, von, bis=None):
+            a = e = o = 0
+            for k, v in tage.items():
+                try:
+                    d = datetime.strptime(k, "%Y-%m-%d").date()
+                except Exception:
+                    continue
+                if d >= von and (bis is None or d <= bis):
+                    a += v.get("anfragen", 0); e += v.get("ein", 0); o += v.get("aus", 0)
+            eur = (e * p_ein + o * p_aus) / 1e6 * kurs
+            return {"name": name, "anfragen": a, "ein": e, "aus": o, "eur": eur}
+        montag = heute - timedelta(days=heute.weekday())
+        monat1 = heute.replace(day=1)
+        gestern = heute - timedelta(days=1)
+        zeilen = [zeile("Heute", heute), zeile("Gestern", gestern, gestern),
+                  zeile("Woche (ab Mo)", montag), zeile("Monat", monat1)]
+        verlauf = []
+        for i in range(13, -1, -1):
+            d = heute - timedelta(days=i)
+            z = zeile(d.strftime("%d.%m."), d, d)
+            verlauf.append({"tag": z["name"], "eur": z["eur"], "anfragen": z["anfragen"]})
+        mt = zeilen[3]
+        # Hochrechnung: Monatskosten / vergangene Tage x Tage im Monat
+        import calendar
+        tage_monat = calendar.monthrange(heute.year, heute.month)[1]
+        prognose = mt["eur"] / heute.day * tage_monat if heute.day else 0
+        return {"zeilen": zeilen, "verlauf": verlauf, "prognose_eur": prognose, "budget_eur": budget,
+                "preis": f"{p_ein:.2f} $ ein / {p_aus:.2f} $ aus je 1 Mio. Token, Kurs {kurs:.2f}",
+                "modell": (b.get("anthropic_model") or "claude-haiku-5-5")}
+
+    def _claude_usage_text(self) -> str:
+        """Verbrauch heute / Woche (ab Montag) / Monat als Text fuer die KI-Seite."""
+        try:
+            tage = json.loads(self._CLAUDE_USAGE_PFAD.read_text(encoding="utf-8")).get("tage", {})
+        except Exception:
+            return "Verbrauch: noch nichts gezählt"
+        b = self.cfg.get("voice", {}).get("bot", {})
+        p_ein = float(b.get("anthropic_preis_ein", 0.10) or 0)     # $ je 1 Mio. Token
+        p_aus = float(b.get("anthropic_preis_aus", 0.50) or 0)
+        kurs = float(b.get("anthropic_usd_eur", 0.92) or 0)
+        jetzt = datetime.now()
+        heute = jetzt.date()
+        montag = heute - timedelta(days=heute.weekday())
+        def summe(ab):
+            a = e = o = 0
+            for k, v in tage.items():
+                try:
+                    if datetime.strptime(k, "%Y-%m-%d").date() >= ab:
+                        a += v.get("anfragen", 0); e += v.get("ein", 0); o += v.get("aus", 0)
+                except Exception:
+                    continue
+            usd = (e * p_ein + o * p_aus) / 1e6
+            return a, e, o, usd
+        teile = []
+        for name, ab in (("Heute", heute), ("Woche", montag), ("Monat", heute.replace(day=1))):
+            a, e, o, usd = summe(ab)
+            de = lambda x, n=0: f"{x:,.{n}f}".replace(",", "§").replace(".", ",").replace("§", ".")
+            teile.append(f"{name}: {a} Anfr., {de(e)}/{de(o)} Token, {de(usd, 4)} $ (≈ {de(usd * kurs, 4)} €)")
+        return "Verbrauch (ein/aus): " + " · ".join(teile)
+
+    async def _llm_anthropic(self, bot: dict, system: str, messages: list,
+                             room_name: str = "", trace_ts: float | None = None) -> str:
+        """Chat-Aufruf an die Claude-API (Messages). Standard: Claude Haiku 5.5.
+        Haiku 5.5 verwirft temperature/top_p/top_k (HTTP 400) -- darum nicht
+        gesendet. Denken aus + effort low: kurze Funkantworten, schnell."""
+        key = (bot.get("anthropic_api_key") or "").strip()
+        if not key:
+            log.warning("KI-Funker: Claude gewählt, aber kein anthropic_api_key gesetzt")
+            self._llm_fehler_merken(room_name, trace_ts, "kein anthropic_api_key")
+            return ""
+        model = (bot.get("anthropic_model") or "claude-haiku-5-5").strip()
+        msgs = [{"role": m["role"], "content": m["content"]} for m in messages
+                if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
+        if not msgs or msgs[0]["role"] != "user":
+            msgs.insert(0, {"role": "user", "content": "(Funkverkehr)"})
+        if msgs[-1]["role"] == "assistant":      # Prefill ist nicht erlaubt
+            msgs.append({"role": "user", "content": "(weiter)"})
+        body = {"model": model, "max_tokens": int(bot.get("anthropic_max_tokens", 400) or 400),
+                "system": system, "messages": msgs,
+                "thinking": {"type": "disabled"},
+                "output_config": {"effort": (bot.get("anthropic_effort") or "low").strip()}}
+        hdrs = {"x-api-key": key, "anthropic-version": "2023-06-01",
+                "content-type": "application/json"}
+        for versuch in range(2):
+            try:
+                timeout = aiohttp.ClientTimeout(total=float(bot.get("anthropic_timeout_s", 20) or 20))
+                async with aiohttp.ClientSession(timeout=timeout) as sess:
+                    async with sess.post("https://api.anthropic.com/v1/messages",
+                                         json=body, headers=hdrs) as resp:
+                        status = resp.status
+                        data = await resp.json(content_type=None)
+            except Exception as e:
+                log.warning("KI-Funker: Claude nicht erreichbar: %s", e)
+                self._llm_fehler_merken(room_name, trace_ts, f"Claude nicht erreichbar: {e}")
+                return ""
+            if status == 200 and isinstance(data, dict):
+                if data.get("stop_reason") == "refusal":
+                    log.warning("KI-Funker: Claude lehnt ab (%s)", data.get("stop_details"))
+                    self._llm_fehler_merken(room_name, trace_ts, "Claude: Ablehnung (refusal)")
+                    return ""
+                text = "".join(b.get("text", "") for b in (data.get("content") or [])
+                               if isinstance(b, dict) and b.get("type") == "text").strip()
+                u = data.get("usage") or {}
+                if u:
+                    log.info("KI-Funker Claude Token: %s ein, %s aus (%s)", u.get("input_tokens"),
+                             u.get("output_tokens"), model)
+                    self._claude_usage_buchen(u, bot)
+                return re.sub(r"\s{2,}", " ", self._EMOJI_RE.sub("", text)).strip()
+            err = data.get("error") if isinstance(data, dict) else None
+            fehler = str((err or {}).get("message") if isinstance(err, dict) else data)[:160]
+            if status == 400 and "thinking" in fehler.lower() and "thinking" in body:
+                body.pop("thinking")             # Modell ohne abschaltbares Denken
+                continue
+            if status in (429, 500, 502, 503, 529) and versuch == 0:
+                await asyncio.sleep(1.5)
+                continue
+            log.warning("KI-Funker Claude HTTP %d: %s", status, fehler)
+            self._llm_fehler_merken(room_name, trace_ts, f"Claude HTTP {status}: {fehler}")
+            return ""
+        return ""
 
     async def _llm_mistral(self, bot: dict, system: str, messages: list,
                            room_name: str = "", trace_ts: float | None = None) -> str:
@@ -7890,7 +8075,8 @@ class TXServer:
                                          key=lambda x: -x[1][0])][:2]
         jetzt = time.time()
         kette: list[str] = []
-        for n in (eigenes, *self._GEMINI_ALIAS, *dyn):
+        # erst alle Lite-Modelle (eigene Kontingente, grosszuegiger), dann Flash
+        for n in (eigenes, self._GEMINI_ALIAS[0], *dyn[:2], *self._GEMINI_ALIAS[1:], *dyn[2:]):
             if n not in kette and jetzt - self._gemini_tot.get(n, 0.0) > self._GEMINI_TOT_S:
                 kette.append(n)
         return kette[:self._GEMINI_MAX_VERSUCHE] or [eigenes]
@@ -8780,7 +8966,38 @@ class TXServer:
     # keine neue Struktur, damit der uebrige Code unveraendert liest.
     _KI_SCHLUESSEL = {"mistral": "mistral_api_key", "gemini": "gemini_api_key",
                       "openrouter": "openrouter_api_key", "box": "ollama_token",
-                      "ollama_cloud": "ollama_cloud_api_key"}
+                      "ollama_cloud": "ollama_cloud_api_key", "anthropic": "anthropic_api_key"}
+
+    def _ki_kette(self) -> list:
+        """Ablauf bei Ausfall in Klartext (Anzeige oben auf der Seite)."""
+        v = self.cfg.get("voice", {}); b = {**self._BOT_DEFAULTS, **v.get("bot", {})}
+        w = self.cfg.get("whisper", {})
+        prov = (b.get("provider") or "ollama").strip().lower()
+        box = f"GPU-Box ({b.get('ollama_model') or '?'})"
+        aw = [f"{n} ({m})" for n, m, _f in self._ausweich_stufen(b)]
+        if prov == "anthropic":
+            erste = [f"Claude ({b.get('anthropic_model') or 'claude-haiku-5-5'})", box]
+        elif prov == "ollama":
+            erste = [box]
+        else:
+            erste = [{"gemini": f"Gemini ({b.get('gemini_model')})", "mistral": f"Mistral ({b.get('mistral_model')})",
+                      "ollama_cloud": "Ollama Cloud"}.get(prov, prov)]
+            if (b.get("gemini_api_key") or "").strip() and prov != "gemini":
+                aw = aw + ["Gemini"]
+        antwort = " → ".join(erste + aw)
+        url = (w.get("remote_url") or "").strip()
+        tr = [f"GPU-Box Whisper ({w.get('model') or 'large-v3'})" if url else "lokal auf dem Pi (medium)"]
+        if (w.get("ausweich") or "").strip():
+            tr.append(f"{w.get('ausweich')} ({w.get('ausweich_modell') or 'voxtral-mini-transcribe-3'})")
+        tts = [f"{(v.get('tts_engine') or 'xtts').upper()} auf der GPU-Box"]
+        if (v.get("tts_ausweich") or "").strip().lower() == "mistral":
+            tts.append("Mistral Voxtral (geklonte Stimme)")
+        if v.get("tts_fallback_local", True):
+            tts.append("Piper lokal (Standardstimme)")
+        return [{"name": "Antworten Robert & Susi (Funk)", "kette": antwort},
+                {"name": "Spielwiese", "kette": f"{(v.get('spielwiese') or {}).get('anbieter') or prov} ({(v.get('spielwiese') or {}).get('modell') or ''}) → Gemini"},
+                {"name": "Transkription", "kette": " → ".join(tr)},
+                {"name": "Sprachausgabe", "kette": " → ".join(tts)}]
 
     def _ki_dienste_daten(self) -> dict:
         v = self.cfg.get("voice", {})
@@ -8789,6 +9006,7 @@ class TXServer:
         maske = lambda k: self._TOKEN_MASK if (b.get(k) or "").strip() else ""
         prov = (b.get("provider") or "ollama").strip().lower()
         modell = {"ollama": b.get("ollama_model"), "gemini": b.get("gemini_model"),
+                  "anthropic": b.get("anthropic_model") or "claude-haiku-5-5",
                   "mistral": b.get("mistral_model") or "ministral-14b-latest"}.get(prov, "")
         aw_l = self._ausweich_letzt
         try:
@@ -8798,7 +9016,12 @@ class TXServer:
             aw_t = None
         zeit = lambda a: ({"ts": a[0], "grund": a[1], "s": a[2], "ok": a[3]} if a else None)
         return {
+            "kette": self._ki_kette(),
+            "kosten": self._claude_usage_daten(),
             "anbieter": [
+                {"id": "anthropic", "name": "Claude (Anthropic)", "schluessel": maske("anthropic_api_key"),
+                 "hinweis": "Haiku 5.5 ca. 0,10/0,50 $ je 1 Mio. Token; nur für den echten Funk, nicht Spielwiese",
+                 },
                 {"id": "box", "name": "GPU-Box (llama.cpp/Ollama)", "url": b.get("ollama_url") or "",
                  "schluessel": maske("ollama_token"), "hinweis": "Firmenanfragen haben dort Vorrang"},
                 {"id": "mistral", "name": "Mistral (Frankreich)", "schluessel": maske("mistral_api_key"),
@@ -8814,10 +9037,11 @@ class TXServer:
             ],
             "aufgaben": [
                 {"id": "antworten", "name": "Antworten Robert & Susi", "anbieter": prov, "modell": modell,
-                 "optionen": ["ollama", "mistral", "gemini"],
+                 "optionen": ["anthropic", "ollama", "mistral", "gemini"],
                  "modelle": {"ollama": b.get("ollama_model") or "", "gemini": b.get("gemini_model") or "",
+                             "anthropic": b.get("anthropic_model") or "claude-haiku-5-5",
                              "mistral": b.get("mistral_model") or "ministral-14b-latest"},
-                 "info": "auch Begrüßung und Mitschreiber"},
+                 "info": "auch Begrüßung und Mitschreiber (nur Funk; die Spielwiese hat ihren eigenen Anbieter)"},
                 {"id": "antworten_ausweich", "name": "Ausweich für Antworten",
                  "anbieter": (b.get("ausweich_provider") or "aus").strip().lower() or "aus",
                  "modell": b.get("mistral_model") or "ministral-14b-latest",
@@ -8831,8 +9055,11 @@ class TXServer:
                             else (b.get("ollama_cloud_model") or "beam")),
                  "optionen": ["aus", "gemini", "ollama_cloud"],
                  "info": "wenn auch der erste Ausweich nichts liefert (oder keiner eingestellt ist)"},
-                {"id": "transkription", "name": "Transkription (Whisper)", "anbieter": "box",
-                 "modell": w.get("model") or "", "fest": True, "info": w.get("remote_url") or "lokal"},
+                {"id": "transkription", "name": "Transkription (Whisper)",
+                 "anbieter": "box" if (w.get("remote_url") or "").strip() else "lokal",
+                 "optionen": ["box", "lokal"],
+                 "info": ((w.get("remote_url") or "").strip() or "lokal auf dem Pi: Modell medium")
+                         + " — „lokal“ merkt sich die Box-Adresse und stellt sie bei „GPU-Box“ wieder her"},
                 {"id": "transkription_ausweich", "name": "Ausweich für Transkription",
                  "anbieter": (w.get("ausweich") or "aus").strip().lower() or "aus",
                  "modell": w.get("ausweich_modell") or "voxtral-mini-transcribe-3",
@@ -8870,6 +9097,12 @@ class TXServer:
                 key = (b.get(self._KI_SCHLUESSEL.get(aid, "")) or "").strip()
                 if not key:
                     return False, "kein Schlüssel"
+                if aid == "anthropic":
+                    async with sess.get("https://api.anthropic.com/v1/models",
+                                        headers={"x-api-key": key, "anthropic-version": "2023-06-01"}) as r:
+                        d = await r.json(content_type=None)
+                        return r.status == 200, (f"{len(d.get('data') or [])} Modelle" if r.status == 200
+                                                 else str((d.get("error") or {}).get("message") or d)[:120])
                 if aid == "mistral":
                     async with sess.get("https://api.mistral.ai/v1/models",
                                         headers={"Authorization": f"Bearer {key}"}) as r:
@@ -8940,6 +9173,7 @@ class TXServer:
             if aid == "antworten":
                 an = (b.get("provider") or "ollama").strip().lower()
                 fn = {"gemini": self._llm_gemini, "mistral": self._llm_mistral,
+                      "anthropic": self._llm_anthropic,
                       "ollama_cloud": self._llm_ollama_cloud}.get(an, self._llm_ollama)
                 return antwort(await asyncio.wait_for(fn(b, system, frage), 70))
             if aid == "antworten_ausweich":
@@ -9039,16 +9273,39 @@ class TXServer:
                 log.info("KI-Dienste: Schlüssel für %s %s", body.get("anbieter"),
                          "gesetzt" if wert else "gelöscht")
             elif body.get("aufgabe"):
+                v0 = self.cfg.get("voice", {})
                 a = str(body["aufgabe"])
                 an = str(body.get("anbieter") or "").strip().lower()
                 modell = str(body.get("modell") or "").strip()[:80]
-                if a == "antworten" and an in ("ollama", "mistral", "gemini"):
+                if a == "antworten" and an in ("anthropic", "ollama", "mistral", "gemini"):
+                    if an == "anthropic" and not (v0.get("bot", {}).get("anthropic_api_key") or "").strip():
+                        return web.json_response({"error": "erst den Claude-Schlüssel eintragen"}, status=400)
+
                     def aenderung(v: dict) -> None:
                         bb = v.setdefault("bot", {})
                         bb["provider"] = an
                         if modell:
                             bb[{"ollama": "ollama_model", "gemini": "gemini_model",
+                                "anthropic": "anthropic_model",
                                 "mistral": "mistral_model"}[an]] = modell
+                elif a == "transkription" and an in ("box", "lokal"):
+                    def aenderung(v: dict) -> None:
+                        pass
+
+                    def aenderung_whisper(c: dict) -> None:
+                        ww = c.setdefault("whisper", {})
+                        akt = (ww.get("remote_url") or "").strip()
+                        if an == "lokal":
+                            if akt:
+                                ww["remote_url_backup"] = akt
+                            ww["remote_url"] = ""
+                        else:
+                            ww["remote_url"] = akt or (ww.get("remote_url_backup") or "").strip() \
+                                or "http://192.0.0.17:9001/transcribe"
+                    aenderung_whisper(self.cfg)
+                    fehler = self._cfg_ganz_auf_platte(aenderung_whisper)
+                    if fehler:
+                        return web.json_response({"error": fehler}, status=500)
                 elif a == "antworten_ausweich" and an in ("aus", "mistral"):
                     def aenderung(v: dict) -> None:
                         bb = v.setdefault("bot", {})
@@ -10226,7 +10483,7 @@ class TXServer:
             "short_threshold_2s": float(cfg.get("short_threshold_2s", 0.90)),
             "short_threshold_4s": float(cfg.get("short_threshold_4s", 0.87)),
             "min_margin": float(cfg.get("min_margin", 0.01)),
-            "server_url": cfg.get("server_url") or "http://192.0.0.17:9004/embed",
+            "server_url": cfg.get("server_url") or "http://192.0.0.17:9005/embed",
             "enrollments": enrollments,
             "_grenzen": self._GRENZEN,
         })
@@ -12926,11 +13183,15 @@ class TXServer:
                 ("Trigger-Wörter",   ", ".join(bot.get("trigger", [])), None),
                 ("Stimme",           voice.get("xtts_speaker") or "—", None),
                 ("Stimmung (nur Piper)", bot.get("speaker") or "—", None),
-                ("KI-Modell",        (bot.get("gemini_model") if gemini
+                ("KI-Modell",        (bot.get("anthropic_model") or "claude-haiku-5-5")
+                                     if (bot.get("provider") or "").strip().lower() == "anthropic"
+                                     else (bot.get("gemini_model") if gemini
                                       else (bot.get("mistral_model") or "ministral-14b-latest")
                                       if (bot.get("provider") or "").strip().lower() == "mistral"
                                       else bot.get("ollama_model")), None),
-                ("KI-Server",        "Gemini" if gemini else "Mistral"
+                ("KI-Server",        "Claude (Anthropic)"
+                                     if (bot.get("provider") or "").strip().lower() == "anthropic"
+                                     else "Gemini" if gemini else "Mistral"
                                      if (bot.get("provider") or "").strip().lower() == "mistral"
                                      else _host(bot.get("ollama_url")), None),
                 ("Ausweich-Modell",  (" → ".join(f"{n} {m}" for n, m, _f in self._ausweich_stufen(bot)) + ", "

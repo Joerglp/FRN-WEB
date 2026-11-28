@@ -2599,6 +2599,17 @@ audio {
     <div id="admin-tab-ki" class="admin-tab-content">
       <div class="admin-section-title">KI-Dienste</div>
       <div class="adm-card">
+        <div class="adm-card-title">🧭 Ablauf bei Ausfall</div>
+        <div class="adm-card-sub">So läuft es gerade, von links nach rechts: Wer zuerst antwortet und wer einspringt,
+          wenn er nichts liefert. Geändert wird unten unter „Aufgaben &amp; Zuweisung“.</div>
+        <div id="ki-kette"></div>
+      </div>
+      <div class="adm-card">
+        <div class="adm-card-title">💶 Claude-Kosten</div>
+        <div class="adm-card-sub" id="ki-kosten-sub"></div>
+        <div id="ki-kosten"></div>
+      </div>
+      <div class="adm-card">
         <div class="adm-card-title">🔌 Anbieter</div>
         <div class="adm-card-sub">Zugänge zu den Diensten. Schlüssel werden nie angezeigt, nur ob einer gesetzt ist.
           „Prüfen" fragt den Dienst direkt.</div>
@@ -5979,11 +5990,37 @@ async function nachrichtLoeschen(id) {
 
 // ── KI-Dienste (03.11.) ──────────────────────────────────────────────────
 const KI_NAMEN = {ollama: "GPU-Box", box: "GPU-Box", mistral: "Mistral", gemini: "Gemini",
+                  anthropic: "Claude (Anthropic)",
                   openrouter: "OpenRouter", aus: "aus", piper: "Piper lokal", lokal: "lokal",
                   ollama_cloud: "Ollama Cloud"};
 const KI_NAMEN_TTS = {mistral: "Mistral, dann Piper", piper: "Piper lokal", aus: "aus"};
 let kiDaten = null;
 
+function kiKostenZeigen(k) {
+  const el = document.getElementById("ki-kosten");
+  if (!el || !k) return;
+  const n0 = x => Math.round(x).toLocaleString("de-DE");
+  const eur = x => x.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: x < 0.1 ? 4 : 2}) + " €";
+  document.getElementById("ki-kosten-sub").textContent = k.modell + " · " + k.preis;
+  const mon = k.zeilen[3];
+  let warn = "";
+  if (k.budget_eur > 0) {
+    const p = Math.min(100, mon.eur / k.budget_eur * 100);
+    const farbe = p >= 90 ? "#e5484d" : p >= 70 ? "#f0b429" : "#3fb950";
+    warn = `<div style="margin:8px 0"><div class="adm-hint" style="margin:0 0 3px">Monatsbudget ${eur(k.budget_eur)}: ${p.toFixed(1)} % verbraucht, Prognose ${eur(k.prognose_eur)}</div>
+      <div style="height:8px;background:rgba(127,127,127,.25);border-radius:4px"><div style="height:8px;width:${p}%;background:${farbe};border-radius:4px"></div></div></div>`;
+  }
+  const kopf = `<tr style="text-align:right"><th style="text-align:left">Zeitraum</th><th>Anfragen</th><th>Token ein</th><th>Token aus</th><th>Kosten</th></tr>`;
+  const zl = k.zeilen.map((z, i) => `<tr style="text-align:right;border-top:1px solid rgba(42,63,95,.5)${i === 0 ? ";font-weight:600" : ""}">
+    <td style="text-align:left;padding:5px 8px 5px 0">${esc(z.name)}</td><td>${n0(z.anfragen)}</td><td>${n0(z.ein)}</td><td>${n0(z.aus)}</td><td><b>${eur(z.eur)}</b></td></tr>`).join("");
+  const max = Math.max(...k.verlauf.map(v => v.eur), 1e-9);
+  const bal = k.verlauf.map(v => `<div title="${esc(v.tag)}: ${eur(v.eur)}, ${v.anfragen} Anfragen" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:0">
+    <div style="width:100%;max-width:22px;height:${Math.max(v.eur > 0 ? 3 : 1, v.eur / max * 56)}px;background:#4c8dff;border-radius:2px 2px 0 0;opacity:${v.eur > 0 ? 1 : .3}"></div>
+    <div class="adm-hint" style="margin:2px 0 0;font-size:.6rem">${esc(v.tag.slice(0, 2))}</div></div>`).join("");
+  el.innerHTML = `${warn}<table style="width:100%;border-collapse:collapse;font-size:.85rem">${kopf}${zl}</table>
+    <div class="adm-hint" style="margin-top:8px">Hochrechnung Monat: <b>${eur(k.prognose_eur)}</b> · letzte 14 Tage (Balken = Tageskosten, Maus darüber für Details)</div>
+    <div style="display:flex;gap:3px;align-items:flex-end;height:78px;margin-top:4px">${bal}</div>`;
+}
 async function kiLaden(d) {
   const st = document.getElementById("ki-stand");
   try {
@@ -5993,6 +6030,10 @@ async function kiLaden(d) {
       if (!r.ok || d.error) { st.textContent = "nicht geladen: " + (d.error || r.status); return; }
     }
     kiDaten = d;
+    kiKostenZeigen(d.kosten);
+    document.getElementById("ki-kette").innerHTML = (d.kette || []).map(k => `
+      <div style="display:grid;grid-template-columns:minmax(160px,1fr) 3fr;gap:8px;padding:6px 0;border-top:1px solid rgba(42,63,95,.5)">
+        <div><b>${esc(k.name)}</b></div><div>${esc(k.kette)}</div></div>`).join("");
     document.getElementById("ki-anbieter").innerHTML = d.anbieter.map(a => `
       <div style="display:grid;grid-template-columns:minmax(140px,1fr) minmax(180px,2fr) auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid rgba(42,63,95,.5)">
         <div><b>${esc(a.name)}</b><div class="adm-hint" style="margin:2px 0 0">${esc(a.hinweis || "")}</div></div>

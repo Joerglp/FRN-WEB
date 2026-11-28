@@ -39,3 +39,4 @@ stream-*.env
 sicherung/
 spiel_debug.jsonl
 plaene.json
+claude_usage.json
