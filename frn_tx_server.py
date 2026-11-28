@@ -7506,6 +7506,18 @@ class TXServer:
     # Nur fuer Antworten, nicht fuer Vorwaermen/Mitschreiber/Rueckblick.
     _ausweich_letzt: tuple | None = None   # (Zeit, Grund, Sekunden Mistral, ok)
 
+    _PROMPT_DIENSTE = (("anthropic", "Claude (Haiku)"), ("ollama", "GPU-Box (gemma4/Ollama)"),
+                       ("mistral", "Mistral"), ("gemini", "Gemini"),
+                       ("ollama_cloud", "Ollama Cloud"))
+
+    def _prompt_zusatz(self, bot: dict, dienst: str, system: str) -> str:
+        """Haengt den Zusatz aus voice.bot.prompt_zusatz[dienst] an die gemeinsame
+        System-Anweisung -- gilt fuer den Dienst, der gerade antwortet (auch im Ausweich)."""
+        z = bot.get("prompt_zusatz")
+        t = (z.get(dienst) if isinstance(z, dict) else "") or ""
+        t = str(t).strip()
+        return f"{system}\n\n{t}" if t else system
+
     async def _llm_mit_ausweich(self, bot: dict, system: str, messages: list,
                                 room_name: str = "", trace_ts: float | None = None,
                                 force_model: bool = False) -> str:
@@ -7568,6 +7580,7 @@ class TXServer:
                                 room_name: str = "", trace_ts: float | None = None) -> str:
         """Chat ueber ollama.com (gleiche /api/chat wie ein eigener Ollama).
         Beam denkt immer; das Denken kommt in message.thinking, nicht im Text."""
+        system = self._prompt_zusatz(bot, "ollama_cloud", system)
         key = (bot.get("ollama_cloud_api_key") or "").strip()
         model = (bot.get("ollama_cloud_model") or "beam").strip()
         url = (bot.get("ollama_cloud_url") or "https://ollama.com").rstrip("/")
@@ -7722,6 +7735,7 @@ class TXServer:
         """Chat-Aufruf an die Claude-API (Messages). Standard: Claude Haiku 5.5.
         Haiku 5.5 verwirft temperature/top_p/top_k (HTTP 400) -- darum nicht
         gesendet. Denken aus + effort low: kurze Funkantworten, schnell."""
+        system = self._prompt_zusatz(bot, "anthropic", system)
         key = (bot.get("anthropic_api_key") or "").strip()
         if not key:
             log.warning("KI-Funker: Claude gewählt, aber kein anthropic_api_key gesetzt")
@@ -7783,6 +7797,7 @@ class TXServer:
         """Chat-Aufruf an die Mistral-API (OpenAI-artig). Large 4 denkt immer
         vorher nach -- abschalten geht nicht, nur reasoning_effort low; der
         Denkteil kommt als eigener Inhaltsblock und wird hier weggelassen."""
+        system = self._prompt_zusatz(bot, "mistral", system)
         key = (bot.get("mistral_api_key") or "").strip()
         model = (bot.get("mistral_model") or "ministral-14b-latest").strip()
         messages = list(messages)
@@ -7855,6 +7870,7 @@ class TXServer:
         aus nachschlagen, wenn es ein erwaehntes Thema nicht kennt, statt zu
         halluzinieren. Bei Tool-Call: zweite Anfrage mit Suchergebnis als
         tool-Nachricht, liefert dann die eigentliche Antwort."""
+        system = self._prompt_zusatz(bot, "ollama", system)
         ar    = self.cfg.get("voice", {}).get("auto_reply", {})
         url   = (bot.get("ollama_url") or ar.get("ollama_url")
                  or "http://192.0.0.17:11434").rstrip("/")
@@ -8092,6 +8108,7 @@ class TXServer:
         Antworttext ("" bei Fehler). Websuche/Grounding braucht bezahltes
         Kontingent und ist daher hier nicht aktiviert. Faellt das Modell aus
         (abgekuendigt/ueberlastet), versucht es die Ausweich-Kette."""
+        system = self._prompt_zusatz(bot, "gemini", system)
         key = (bot.get("gemini_api_key") or "").strip()
         if not key:
             log.warning("KI-Funker: Gemini gewählt, aber kein gemini_api_key gesetzt")
@@ -9018,6 +9035,9 @@ class TXServer:
         return {
             "kette": self._ki_kette(),
             "kosten": self._claude_usage_daten(),
+            "prompt_zusatz": [{"id": i, "name": n,
+                               "text": ((b.get("prompt_zusatz") or {}).get(i) or "")}
+                              for i, n in self._PROMPT_DIENSTE],
             "anbieter": [
                 {"id": "anthropic", "name": "Claude (Anthropic)", "schluessel": maske("anthropic_api_key"),
                  "hinweis": "Haiku 5.5 ca. 0,10/0,50 $ je 1 Mio. Token; nur für den echten Funk, nicht Spielwiese",
@@ -9272,6 +9292,20 @@ class TXServer:
                     v.setdefault("bot", {})[feld] = wert
                 log.info("KI-Dienste: Schlüssel für %s %s", body.get("anbieter"),
                          "gesetzt" if wert else "gelöscht")
+            elif "zusatz_dienst" in body:
+                dz = str(body.get("zusatz_dienst") or "")
+                if dz not in dict(self._PROMPT_DIENSTE):
+                    return web.json_response({"error": "unbekannter Dienst"}, status=400)
+                tz = str(body.get("zusatz") or "").strip()[:3000]
+
+                def aenderung(v: dict) -> None:
+                    zz = v.setdefault("bot", {}).setdefault("prompt_zusatz", {})
+                    if tz:
+                        zz[dz] = tz
+                    else:
+                        zz.pop(dz, None)
+                log.info("KI-Dienste: Prompt-Zusatz für %s %s (%d Zeichen)", dz,
+                         "gesetzt" if tz else "gelöscht", len(tz))
             elif body.get("aufgabe"):
                 v0 = self.cfg.get("voice", {})
                 a = str(body["aufgabe"])

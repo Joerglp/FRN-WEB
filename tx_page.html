@@ -2610,6 +2610,13 @@ audio {
         <div id="ki-kosten"></div>
       </div>
       <div class="adm-card">
+        <div class="adm-card-title">📝 Prompt-Zusatz je Dienst</div>
+        <div class="adm-card-sub">Der gemeinsame System-Prompt (Persona, Funkregeln) gilt für alle. Hier steht nur, was
+          ein Modell zusätzlich braucht. Der Zusatz wird angehängt, sobald dieser Dienst antwortet, auch als Ausweich.
+          Leer = nichts angehängt.</div>
+        <div id="ki-zusatz"></div>
+      </div>
+      <div class="adm-card">
         <div class="adm-card-title">🔌 Anbieter</div>
         <div class="adm-card-sub">Zugänge zu den Diensten. Schlüssel werden nie angezeigt, nur ob einer gesetzt ist.
           „Prüfen" fragt den Dienst direkt.</div>
@@ -5996,6 +6003,29 @@ const KI_NAMEN = {ollama: "GPU-Box", box: "GPU-Box", mistral: "Mistral", gemini:
 const KI_NAMEN_TTS = {mistral: "Mistral, dann Piper", piper: "Piper lokal", aus: "aus"};
 let kiDaten = null;
 
+function kiZusatzZeigen(list) {
+  const el = document.getElementById("ki-zusatz");
+  if (!el || !list) return;
+  const aktiv = document.activeElement && document.activeElement.id || "";
+  if (aktiv.startsWith("ki-zus-")) return;   // nicht beim Tippen überschreiben
+  el.innerHTML = list.map(z => `
+    <div style="padding:8px 0;border-top:1px solid rgba(42,63,95,.5)">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>${esc(z.name)}</b>
+        <span><span id="ki-zus-st-${z.id}" class="adm-hint" style="margin:0 8px 0 0"></span>
+        <button type="button" class="btn-save" style="padding:4px 10px" onclick="kiZusatzSpeichern('${z.id}')">Speichern</button></span></div>
+      <textarea id="ki-zus-${z.id}" rows="3" maxlength="3000" style="width:100%;margin-top:4px" placeholder="(kein Zusatz)">${esc(z.text || "")}</textarea>
+    </div>`).join("");
+}
+async function kiZusatzSpeichern(id) {
+  const st = document.getElementById("ki-zus-st-" + id);
+  st.textContent = "…";
+  try {
+    const r = await adminFetch("/api/admin/ki_dienste", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({zusatz_dienst: id, zusatz: document.getElementById("ki-zus-" + id).value})});
+    const d = await r.json();
+    st.textContent = r.ok && !d.error ? "gespeichert" : "Fehler: " + (d.error || r.status);
+  } catch (e) { st.textContent = "Fehler: " + e; }
+}
 function kiKostenZeigen(k) {
   const el = document.getElementById("ki-kosten");
   if (!el || !k) return;
@@ -6031,6 +6061,7 @@ async function kiLaden(d) {
     }
     kiDaten = d;
     kiKostenZeigen(d.kosten);
+    kiZusatzZeigen(d.prompt_zusatz);
     document.getElementById("ki-kette").innerHTML = (d.kette || []).map(k => `
       <div style="display:grid;grid-template-columns:minmax(160px,1fr) 3fr;gap:8px;padding:6px 0;border-top:1px solid rgba(42,63,95,.5)">
         <div><b>${esc(k.name)}</b></div><div>${esc(k.kette)}</div></div>`).join("");
