@@ -5197,6 +5197,62 @@ class TXServer:
             return f"{wann}: {t1} gegen {t2} {end[0]['pointsTeam1']}:{end[0]['pointsTeam2']} (Endstand)"
         return f"{wann}: {t1} gegen {t2} (noch nicht gespielt)"
 
+    async def _bot_fussball_panel(self, frage: str, nurteam: bool = False) -> str:
+        """Auskunft aus dem Fussball-Panel (api/robert.php): alle Wettbewerbe,
+        Live-Stand, geprueft gegen mehrere Quellen. Der Endpunkt gilt nur im
+        Heimnetz, deshalb lokal ueber Traefik mit Host-Header. "" bei Fehler
+        oder ohne Treffer -- dann greift die bisherige Abfrage (OpenLigaDB)."""
+        basis = self.cfg.get("voice", {}).get("bot", {})
+        url = (basis.get("fussball_panel_url") or "").strip()
+        if not url:
+            return ""
+        host = (basis.get("fussball_panel_host") or "bundesliga.mjk.email").strip()
+        schl = (frage.strip().lower(), nurteam)
+        hit = self._panel_cache.get(schl)
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
+                async with sess.get(url, params={"q": frage, **({"nurteam": "1"} if nurteam else {})},
+                                    headers={"Host": host}, ssl=False) as resp:
+                    if resp.status == 204:
+                        text = ""
+                    elif resp.status != 200:
+                        log.warning("KI-Funker: Fussball-Panel HTTP %d", resp.status)
+                        return ""
+                    else:
+                        text = (await resp.text()).strip()
+        except Exception as e:
+            log.warning("KI-Funker: Fussball-Panel nicht erreichbar: %s", e)
+            return ""
+        self._panel_cache[schl] = (time.time(), text)
+        return text
+
+    _panel_cache: dict = {}
+
+    async def _panel_warm_loop(self):
+        """Haelt den Cache des Fussball-Panels warm (Cache dort 5 Min.): ein
+        Abruf mit Mannschaftsnamen laedt alle Wettbewerbe. Sonst dauert die
+        erste Frage nach einer Pause bis zu 10 s. Nur tagsueber, nur wenn aktiv."""
+        await asyncio.sleep(30)
+        while True:
+            basis = self.cfg.get("voice", {}).get("bot", {})
+            url = (basis.get("fussball_panel_url") or "").strip()
+            if url and basis.get("fussball_panel_warm", True) and 7 <= datetime.now().hour < 23:
+                try:
+                    t0 = time.time()
+                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as sess:
+                        async with sess.get(url, params={"q": "Bayern Dortmund"}, ssl=False,
+                                            headers={"Host": (basis.get("fussball_panel_host")
+                                                              or "bundesliga.mjk.email").strip()}) as r:
+                            await r.read()
+                    dt = time.time() - t0
+                    if dt > 5:
+                        log.info("Fussball-Panel aufgewaermt (%.1fs)", dt)
+                except Exception as e:
+                    log.debug("Fussball-Panel-Aufwaermen: %s", e)
+            await asyncio.sleep(240)
+
     async def _bot_fussball(self, frage: str) -> str:
         """Spielplan/Ergebnisse/Tabelle der genannten Mannschaft(en) aus
         OpenLigaDB. Ohne erkannte Mannschaft: aktueller 1.-Liga-Spieltag
@@ -5659,6 +5715,20 @@ class TXServer:
                 return w
         if self._BOT_NEWS_RE.search(query or ""):
             w = await self._bot_nachrichten()
+            if w:
+                return w
+        _q = (query or "").lower()
+        _national = bool(re.search(
+            r"l(?:ä|ae)nderspiel|nationalmannschaft|nationalelf|nationalteam|nations ?league|"
+            r"\bwm\b|\bem\b|weltmeister|europameister|qualifikation|deutschland (?:gegen|vs)|"
+            r"gegen deutschland|die mannschaft", _q))
+        if not _national and (self._BOT_FUSSBALL_RE.search(_q) or self._BOT_LAENDERSPIEL_RE.search(_q)):
+            # Fussball-Panel zuerst (Vereine, Ligen, Pokal; Nationalteams fuehrt das Panel nur als Kuerzel). Ohne ausdrueckliche Liga-/Pokal-Frage nur, wenn eine
+            # Mannschaft erkannt wird -- sonst bleibt es bei der bisherigen Abfrage.
+            offen_ok = bool(self._BOT_LIGA_RE.search(query or "")
+                            or re.search(r"champions|europa ?league|pokal|supercup|nations ?league",
+                                         (query or "").lower()))
+            w = await self._bot_fussball_panel(query, nurteam=not offen_ok)
             if w:
                 return w
         if (self._BOT_LAENDERSPIEL_RE.search(query or "")
@@ -14600,6 +14670,7 @@ class TXServer:
         self._tagesprogramm_task = asyncio.create_task(self._tagesprogramm_loop())
         self._rueckblick_task = asyncio.create_task(self._rueckblick_loop())
         self._spiel_task = asyncio.create_task(self._spiel_loop())
+        self._panel_warm_task = asyncio.create_task(self._panel_warm_loop())
 
     def build_app(self) -> web.Application:
         app = web.Application(middlewares=[self.cors_middleware])
