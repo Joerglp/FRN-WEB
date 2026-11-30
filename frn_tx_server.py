@@ -4500,7 +4500,8 @@ class TXServer:
     _NACHLEGEN_EUCH_RE = re.compile(r"\b(euch|ihr\s+(beide|beiden|zwei)|alle\s+beide)\b", re.IGNORECASE)
     _NACHLEGEN_PAUSE_S = 2.5
 
-    def _nachlegen_pruefen(self, room, room_name: str, gehoert: str, antwort: str, t1: float):
+    def _nachlegen_pruefen(self, room, room_name: str, gehoert: str, antwort: str, t1: float,
+                           schwieg: bool = False):
         if len(self._bot_ids()) < 2:
             return
         basis = self.cfg.get("voice", {}).get("bot", {})
@@ -4527,7 +4528,8 @@ class TXServer:
                 if re.search(muster, (antwort or "").lower()):
                     zusatz = f"{von} hat dich eben erwähnt."
                 elif re.search(muster, (gehoert or "").lower()):
-                    zusatz = f"Eben ging es um dich, geantwortet hat {von}."
+                    zusatz = (f"Eben wurdest du erwähnt, {von} hat dazu nicht geantwortet."
+                              if schwieg else f"Eben ging es um dich, geantwortet hat {von}.")
                 elif euch:
                     zusatz = f"Eben wart ihr beide gemeint, {von} hat schon geantwortet."
                 else:
@@ -4544,13 +4546,115 @@ class TXServer:
                                                      vorher, stempel))
             return
 
+    # Duett (30.11.): Wird im Spruch auch der andere Bot erwaehnt, schreibt EIN
+    # Modellaufruf beide Rollen. Der gerufene Bot sendet seinen Teil wie gewohnt,
+    # der andere legt seinen fertigen Text ueber den Nachlege-Lauf nach (wartet
+    # auf freien Kanal, bricht ab, wenn inzwischen jemand sprach).
+    def _duett_partner(self, room_name: str, gehoert: str):
+        """(bid, Name, Persona) des anderen Bots, wenn er im Spruch gemeint ist."""
+        basis = self.cfg.get("voice", {}).get("bot", {})
+        if not basis.get("duett", True) or not basis.get("nachlegen", True):
+            return None
+        if len(self._bot_ids()) < 2 or not (gehoert or "").strip():
+            return None
+        if time.time() - self._nachlegen_zuletzt.get(room_name, 0.0) < float(
+                basis.get("nachlegen_abstand_s", 180)):
+            return None
+        ich = _BOT_KONTEXT.get()
+        euch = bool(self._NACHLEGEN_EUCH_RE.search(gehoert))
+        for bid in self._bot_ids():
+            if bid == ich:
+                continue
+            tok = self._bot_im(bid)
+            try:
+                b = self._bot_cfg()
+                rooms = b.get("rooms") or []
+                if not b.get("enabled") or (rooms and room_name not in rooms):
+                    continue
+                name = b.get("name") or "Robert"
+                woerter = {t.lower() for t in b.get("trigger", []) if t.strip()}
+                woerter.add(name.lower())
+                muster = r"\b(" + "|".join(map(re.escape, sorted(woerter))) + r")\b"
+                if euch or re.search(muster, gehoert.lower()):
+                    return bid, name, (b.get("persona") or "").strip()
+            finally:
+                _BOT_KONTEXT.reset(tok)
+        return None
+
+    async def _duett_aufruf(self, bot: dict, hist: list, partner: tuple, search_query: str,
+                            room_name: str, heard_ts, zusatz: str):
+        """Ein Modellaufruf fuer beide Rollen -> (Text von mir, Text des Partners)
+        oder None (Fehler/leer: dann laeuft der normale Einzelaufruf)."""
+        _bid, pname, ppersona = partner
+        ich = bot.get("name") or "Robert"
+        marke = f"<<{pname.upper()}>>"
+        # Wer gemeint ist, entscheidet der Code, nicht das Modell (Test 30.11.:
+        # alle Modelle liessen Robert antworten, obwohl nur Susi gerufen war)
+        _g = next((x for t, w, x in reversed(hist) if not str(w).endswith(" (du)")), "")
+        _low = (_g or "").lower()
+        _ich_gerufen = bool(re.search(rf"\b{re.escape(ich.lower())}\b", _low)) or any(
+            re.search(rf"\b{re.escape(t.lower())}\b", _low)
+            for t in (bot.get("trigger") or []) if t.strip())
+        _p_gerufen = bool(re.search(rf"\b{re.escape(pname.lower())}\b", _low))
+        if _p_gerufen and not _ich_gerufen:
+            wer = (f"Gerufen wurde nur {pname}, nicht du: schreibe SKIP, dann {marke} und den "
+                   f"Text von {pname}.")
+        elif _ich_gerufen and not _p_gerufen:
+            wer = f"Gerufen wurdest du, {pname} wird nur erwähnt: {pname} spricht nur bei eigenem Beitrag."
+        else:
+            wer = f"Ihr beide seid gemeint."
+        z = (f"Gemeinsame Antwort für dich ({ich}) und {pname}, die ebenfalls auf dem Kanal funkt. "
+             f"Persona von {pname}: {ppersona} "
+             f"Schreibe zuerst nur deinen eigenen gesprochenen Text. Hat {pname} etwas Eigenes "
+             f"beizutragen, folgt danach eine Zeile {marke} und darunter der Text von {pname}. "
+             f"{pname} geht auf deine Antwort ein, ohne sie zu wiederholen. Hat {pname} nichts "
+             f"zu sagen, lass den Teil weg. Sollst du selbst schweigen, {pname} aber sprechen, "
+             f"schreibe SKIP, dann {marke} und den Text. Sind beide nicht gemeint: nur SKIP. "
+             f"{wer} Sprich nie für {pname} mit. Erfinde nichts, auch kein Wetter, das nicht "
+             f"in den Quellen steht. Gib keine Erklärung und keine Vorrede aus, nur die "
+             f"gesprochenen Texte, jeder Teil kurz, ohne Namen davor, ohne Regieanweisungen.")
+        _ans, raw = await self._bot_ollama(
+            bot, hist, with_raw=True, search_query=search_query, room_name=room_name,
+            trace_ts=heard_ts, zusatz=((zusatz + "\n") if zusatz else "") + z)
+        if not raw:
+            return None
+        roh = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip().strip('"')
+        roh = re.sub(r"<think>.*", "", roh, flags=re.S | re.IGNORECASE).strip()
+        teile = re.split(rf"<<\s*{re.escape(pname)}\s*>>", roh, maxsplit=1, flags=re.IGNORECASE)
+
+        def sauber(t: str, name: str) -> str:
+            t = re.sub(r"^\[?\d{1,2}:\d{2}\]\s*", "", t.strip().strip('"')).strip()
+            t = re.sub(rf"^(?:{re.escape(name)}|Funker)(?:\s*\(du\))?\s*:\s*", "", t,
+                       flags=re.IGNORECASE).strip()
+            # Vorrede ("Ich antworte als Robert. ... Robert: Moin"): nach dem letzten "Name:" weiter
+            m = list(re.finditer(rf"(?:^|\s){re.escape(name)}\s*:\s+", t))
+            if m:
+                t = t[m[-1].end():].strip()
+            t = self._EMOJI_RE.sub("", t).replace("*", "")
+            t = re.sub(r"\s{2,}", " ", t).strip()
+            return "" if (not t or t.upper().startswith("SKIP")) else t
+
+        mein = sauber(teile[0], ich)
+        ihr = sauber(teile[1], pname) if len(teile) > 1 else ""
+        if _p_gerufen and not _ich_gerufen:
+            mein = ""       # nicht gerufen: schweigt, auch wenn das Modell antwortet
+        return mein, ihr
+
+    def _duett_planen(self, room, room_name: str, bid: str, text: str, t1: float):
+        vorher = self._nachlegen_zuletzt.get(room_name, 0.0)
+        stempel = time.time()
+        self._nachlegen_zuletzt[room_name] = stempel
+        log.info("[%s] KI-Funker: Duett, %s legt nach: %.80s", room_name, bid or "robert", text)
+        asyncio.create_task(self._nachlegen_lauf(room, room_name, bid, "", t1, vorher, stempel,
+                                                 fertig=text))
+
     # Nach Roberts Durchgaengen drueckt auf CH74 regelmaessig ~1.3 s spaeter ein
     # Client fuer ~1.9 s ohne Sprache (Rauschschwanz des Repeaters?). Daran
     # scheiterten 3 von 4 Nachlegen (16.10.). Daher: Stille abwarten und nur
     # abbrechen, wenn laenger gesendet wurde, als so ein Schwanz dauert.
     _NACHLEGEN_STILLE_S = 1.5
-    _NACHLEGEN_MAX_WARTE_S = 12.0
-    _NACHLEGEN_SPRACHE_S = 3.0
+    _NACHLEGEN_MAX_WARTE_S = 20.0
+    _NACHLEGEN_SPRACHE_S = 5.0
     # Ein kurzes Signal kann auch eine knappe Antwort sein ("Ja danke, Robert").
     # Deren Transkript kommt erst nach Stille-Ende + Whisper -- so lange warten.
     _NACHLEGEN_TRANSKRIPT_S = 6.0
@@ -4610,7 +4714,7 @@ class TXServer:
         return None
 
     async def _nachlegen_lauf(self, room, room_name: str, bid: str, zusatz: str, t1: float,
-                              vorher: float = 0.0, stempel: float = 0.0):
+                              vorher: float = 0.0, stempel: float = 0.0, fertig: str = ""):
         _BOT_KONTEXT.set(bid)       # gilt nur fuer diesen Task
         _BOT_RAUM.set(room_name)
 
@@ -4650,7 +4754,7 @@ class TXServer:
                 log.info("[%s] Nachlegen: kurzes Signal (%.1fs) abgewartet", room_name, belegt)
             gesendet = self._bot_last_reply.get(room_name, 0.0)
             await self._bot_reply(room, room_name, self._bot_cfg(), trigger_ts=t1,
-                                  zusatz=zusatz, nachlegen=True)
+                                  zusatz=zusatz, nachlegen=True, fertig=fertig)
             if self._bot_last_reply.get(room_name, 0.0) != gesendet:
                 return
             abbruch = "nichts gesendet (SKIP, belegt oder Fehler)"
@@ -4677,7 +4781,8 @@ class TXServer:
 
     async def _bot_reply(self, room: "FRNTXRoom", room_name: str, bot: dict,
                          search_query: str = "", trigger_ts: float | None = None,
-                         zusatz: str = "", nachlegen: bool = False, vorrang: bool = False):
+                         zusatz: str = "", nachlegen: bool = False, vorrang: bool = False,
+                         fertig: str = ""):
         """Antwort generieren und senden (höchstens ein Lauf pro Raum).
         vorrang: beim Namen gerufen -- wird nie als ueberholt verworfen und
         wartet, falls gerade ein anderer Lauf aktiv ist."""
@@ -4716,9 +4821,30 @@ class TXServer:
             # ANDEREN Modell nachstellen kann (siehe handle_admin_debug_replay),
             # statt nur mit einem getippten Test-Satz ohne echten Kontext.
             self._debug_trace_get(room_name, heard_ts)["hist"] = hist
-            answer = await self._bot_ollama(bot, hist, search_query=search_query,
-                                            room_name=room_name, trace_ts=heard_ts,
-                                            zusatz=zusatz)
+            duett_andere = None     # (bid, Text) des Partners aus dem gemeinsamen Aufruf
+            answer = None
+            if fertig:
+                answer = fertig     # Duett-Teil, schon geschrieben
+            elif not nachlegen and hist:
+                _hn = f"{bot.get('name') or 'Robert'} (du)"
+                _hg = next((x for t, w, x in hist
+                            if trigger_ts is not None and abs(t - trigger_ts) < 0.5
+                            and w != _hn), hist[-1][2])
+                partner = self._duett_partner(room_name, _hg)
+                if partner:
+                    d = await self._duett_aufruf(bot, hist, partner, search_query, room_name,
+                                                 heard_ts, zusatz)
+                    if d is not None and not (vorrang and not d[0] and not d[1]):
+                        answer, _ihr = d
+                        if _ihr:
+                            duett_andere = (partner[0], _ihr)
+                        log.info("[%s] KI-Funker: Duett-Aufruf mit %s -- eigener Teil: %s, Partner: %s",
+                                 room_name, partner[1], "ja" if answer else "SKIP",
+                                 "ja" if _ihr else "schweigt")
+            if answer is None:
+                answer = await self._bot_ollama(bot, hist, search_query=search_query,
+                                                room_name=room_name, trace_ts=heard_ts,
+                                                zusatz=zusatz)
             if not answer:
                 fehler = self._debug_trace_get(room_name, heard_ts).get("llm_fehler")
                 if fehler:
@@ -4733,6 +4859,31 @@ class TXServer:
                                           detail="Antwort verworfen (siehe LLM-Schritt) -- nicht gesendet",
                                           final=True)
                     return
+                if vorrang and not nachlegen and not duett_andere:
+                    # Beim Namen gerufen, das Modell sagt trotzdem SKIP (30.11. 04:58:
+                    # "Robert, hast du gut geschlafen?" blieb unbeantwortet): einmal
+                    # nachfragen, mit ausdruecklichem Hinweis.
+                    log.info("[%s] KI-Funker: beim Namen gerufen, Modell sagte SKIP -- zweiter Versuch",
+                             room_name)
+                    answer = await self._bot_ollama(
+                        bot, hist, search_query=search_query, room_name=room_name,
+                        trace_ts=heard_ts,
+                        zusatz=((zusatz + "\n") if zusatz else "") +
+                               "Du wurdest gerade direkt mit Namen angesprochen. Antworte kurz und "
+                               "locker auf den letzten Spruch, antworte nicht mit SKIP. Bei persoenlichen "
+                               "Fragen reicht eine kurze, harmlose Antwort, ohne etwas zu erfinden.")
+            if not answer:
+                if duett_andere:
+                    self._duett_planen(room, room_name, duett_andere[0], duett_andere[1],
+                                       time.time())
+                elif not nachlegen and hist:
+                    # Der gerufene Bot schweigt, aber der Spruch erwaehnt einen
+                    # anderen (30.11. 04:58 "Gut geschlafen mit Susi", Robert SKIP):
+                    # der darf einmal nachlegen.
+                    _g = next((x for t, w, x in hist
+                               if trigger_ts is not None and abs(t - trigger_ts) < 0.5
+                               and not w.endswith(" (du)")), hist[-1][2])
+                    self._nachlegen_pruefen(room, room_name, _g, "", time.time(), schwieg=True)
                 log.info("[%s] KI-Funker: nicht gemeint (SKIP)", room_name)
                 self.debug_trace_step(room_name, heard_ts, "Ergebnis", "skip",
                                       detail="Modell: SKIP (nicht gemeint)", final=True)
@@ -4872,7 +5023,9 @@ class TXServer:
                               (t1, f"{name} (du)", answer),
                               max(4, int(bot.get("history_len", 10))) + 2 * self._PROMPT_BLOCK)
             self._bot_state_merken()
-            if not nachlegen:
+            if duett_andere:
+                self._duett_planen(room, room_name, duett_andere[0], duett_andere[1], t1)
+            elif not nachlegen:
                 self._nachlegen_pruefen(room, room_name, gehoert, answer, t1)
             self._einmal_notizen_planen(bot, room_name, answer)
             payload = {"type": "voice_autosent", "room": room_name,
@@ -6230,7 +6383,11 @@ class TXServer:
             log.info("Tagesrückblick %s%s gebaut (%d Durchsagen, %d Blöcke)",
                      datum, f" [{gruppe}]" if gruppe else "", len(zeilen), len(bloecke))
             # Pläne aus dem Funkverkehr (Spielwiese: schon nach jedem Gespräch)
-            if self._spiel_cfg().get("raum") not in rooms:
+            # Im echten Funk nur auf Wunsch (voice.bot.plaene_im_funk): dort wurden
+            # Zusagen an Menschen ("morgen Fussball gucken" 27.11., Robert nickte ab)
+            # als Verabredung gemerkt und von Robert spaeter als eigene Erinnerung erzaehlt.
+            if (self._spiel_cfg().get("raum") not in rooms
+                    and bot.get("plaene_im_funk", False)):
                 await self._plaene_extrahieren(gruppe, zeilen,
                                                datetime.strptime(datum, "%Y-%m-%d"), bot)
             return None
@@ -9177,6 +9334,37 @@ class TXServer:
         return ""
 
     async def _ki_aufgabe_testen(self, aid: str) -> tuple[bool, str]:
+        """Probelauf wie _ki_aufgabe_testen_roh; bei Fehlschlag haengt die Warnungen
+        aus dem Log an, die waehrend des Tests entstanden sind (damit man den Grund
+        direkt auf der Seite sieht und nicht ins Journal muss)."""
+        meldungen: list[str] = []
+
+        class _Sammler(logging.Handler):
+            def emit(self_, rec):
+                if rec.levelno >= logging.WARNING:
+                    try:
+                        meldungen.append(rec.getMessage())
+                    except Exception:
+                        pass
+        h = _Sammler()
+        wurzel = logging.getLogger()
+        wurzel.addHandler(h)
+        try:
+            ok, text = await self._ki_aufgabe_testen_roh(aid)
+        finally:
+            wurzel.removeHandler(h)
+        if not ok and meldungen:
+            einzeln: list[str] = []
+            for m in meldungen:
+                m = re.sub(r"(sk-[\w-]{6,}|AIza[\w-]{10,}|Bearer\s+[\w.-]{10,})", "***", m)
+                m = re.sub(r"^KI-Funker:?\s*", "", m).strip()
+                if m and m not in einzeln:
+                    einzeln.append(m)
+            if einzeln:
+                text = f"{text} — Log: " + " | ".join(einzeln)[:500]
+        return ok, text
+
+    async def _ki_aufgabe_testen_roh(self, aid: str) -> tuple[bool, str]:
         """Echter Probelauf einer Aufgabe mit dem dort eingestellten Dienst
         (13.11.): kurze Frage, Beispielaufnahme, Testsatz. Sendet nichts."""
         v = self.cfg.get("voice", {})
@@ -9187,7 +9375,7 @@ class TXServer:
 
         def antwort(x: str) -> tuple[bool, str]:
             x = (x or "").strip()
-            return bool(x), (f"„{x[:60]}“ in {time.time() - t0:.1f} s" if x else "keine Antwort (Grund steht im Log: journalctl -u frn-tx-server)")
+            return bool(x), (f"„{x[:60]}“ in {time.time() - t0:.1f} s" if x else "keine Antwort")
         clip = ""
         try:
             if aid == "antworten":
