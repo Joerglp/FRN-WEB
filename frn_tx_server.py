@@ -2260,7 +2260,7 @@ class TXServer:
         "tagesprogramm_enabled": True,
         "tagesprogramm_zeit": "05:30",
         "tagesprogramm_zeit_abend": "20:15",   # leer = nur morgens
-        "tagesprogramm_themen": ["wetter", "nachrichten", "fussball", "lippstadt"],
+        "tagesprogramm_themen": ["wetter", "nachrichten", "lippstadt"],
         "rueckblick_enabled": True,
         "rueckblick_zeit": "03:00",
         "rueckblick_tage": 30,
@@ -5612,12 +5612,13 @@ class TXServer:
             if zl:
                 out["nachrichten"] = "Schlagzeilen (tagesschau):\n" + "\n".join(zl)
         if "fussball" in themen:
-            # Kompakt (02.10.): steht den ganzen Tag im festen Prompt-Teil
-            zl = self._fussball_kompakt(await self._bot_fussball("Bundesliga"))
-            zl = [x for x in (await self._tp_laenderspiel_ergebnis(bot),
-                              await self._tp_laenderspiel(bot)) if x] + zl
+            # Aus dem Fussball-Panel (30.11.), knapp gehalten; im Prompt nur bei
+            # Claude (siehe _tagesprogramm_text), gemma4 haette zu viel Kontext
+            f = await self._bot_fussball_panel("Bundesliga")
+            zl = [x.rstrip() for x in f.splitlines()[1:] if x.strip()][:14]
             if zl:
-                out["fussball"] = "Fußball:\n" + "\n".join(zl)
+                out["fussball"] = ("Fußball (Stand beim Bauen, aktuelle Ergebnisse "
+                                   "fragst du live ab):\n" + "\n".join(zl))
         if "lippstadt" in themen:
             l = await self._tp_lippstadt(bot)
             if l:
@@ -5702,7 +5703,12 @@ class TXServer:
             stand = f" (Stand {self._WOCHENTAGE[d.weekday()]}, {d:%d.%m.%Y}, {uhr} Uhr)"
         except ValueError:
             stand = ""
-        return f"Tagesprogramm{stand}:\n" + "\n\n".join(themen.values())
+        # Fussball nur fuer Claude (grosser Kontext); gemma4 bleibt knapp
+        claude = (bot.get("provider") or "ollama").strip().lower() == "anthropic"
+        teile = [v for k, v in themen.items() if k != "fussball" or claude]
+        if not teile:
+            return ""
+        return f"Tagesprogramm{stand}:\n" + "\n\n".join(teile)
 
     async def _bot_websearch(self, bot: dict, query: str) -> str:
         """Fragt die lokale SearXNG-Instanz ab (JSON-API) und liefert eine
