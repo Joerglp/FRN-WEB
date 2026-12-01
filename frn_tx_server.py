@@ -2421,7 +2421,8 @@ class TXServer:
     _BOT_AKTUELL_RE = re.compile(
         r"\b(bundesliga|liga|fu(?:ß|ss)ball\w*|spiel(?:t|te|ten|en|plan|stand)|"
         r"gespielt|ergebnis\w*|tabelle\w*|gewonnen|verloren|unentschieden|"
-        r"nachricht\w*|news|schlagzeile\w*|neuigkeit\w*|tagesschau)\b",
+        r"nachricht\w*|news|schlagzeile\w*|neuigkeit\w*|tagesschau|"
+        r"dortmund|bayern|bvb|hsv|schalke|paderborn|gladbach|leverkusen|pokal|anstoß|anstoss|erspiel\w*)\b",
         re.IGNORECASE)
     _BOT_FRAGE_RE = re.compile(
         r"\?|\b(wer|wie|was|wann|wo|welche\w*|gegen\s+wen|weißt\s+du|weisst\s+du)\b",
@@ -4935,6 +4936,22 @@ class TXServer:
             # rund 15 % der Antworten auf "habt ihr den Kaffee schon fertig?",
             # unabhaengig vom Prompt). Steht danach noch ein richtiger Satz,
             # faellt sie weg. Das "Na," selbst bleibt erlaubt (User 16.10.).
+            # "Funker" ist nur die Beschriftung fuer unbekannte Sprecher im Verlauf
+            # (01.12.: Haiku sprach die Leute damit an und las sogar seine
+            # Ueberlegung "Die letzte Nachricht ist vom Funker, unbekannt ..." vor).
+            _a0 = answer
+            answer = re.sub(r"^.*?(?:Funker|unbekannt|Nachricht)[^\n]*?\bIch antworte (?:mal )?kurz[.!:]\s*", "", answer, flags=re.S)
+            answer = re.sub(r"(?<=[,.!?]\s)(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*|^(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*", "", answer, flags=re.I)
+            answer = re.sub(r"[,]?\s*\b(?:du\s+)?(?:alter\s+)?Funker(?=\s*[.!?,])", "", answer, flags=re.I)
+            answer = re.sub(r"\b(?:und|sag mal|na|ach)\s*,\s*", lambda m: "" if m.group(0).lower().startswith("und") else m.group(0), answer, flags=re.I)
+            answer = re.sub(r"\s{2,}", " ", answer).strip()
+            if answer != _a0:
+                answer = re.sub(r"([.!?]\s)([a-zäöü])", lambda m: m.group(1) + m.group(2).upper(), answer)
+                log.info("[%s] KI-Funker: Anrede/Meta „Funker“ entfernt", room_name)
+                if not answer:
+                    answer = _a0
+            if answer[:1].islower():
+                answer = answer[0].upper() + answer[1:]
             m = self._ERWISCHT_RE.match(answer)
             if m and len(answer[m.end():].split()) >= 4:
                 rest = answer[m.end():]
@@ -5130,7 +5147,7 @@ class TXServer:
     _BOT_FUSSBALL_RE = re.compile(
         r"\b(bundesliga|liga|fu(?:ß|ss)ball\w*|spiel(?:t|te|ten|en|plan|stand)|"
         r"gespielt|ergebnis\w*|tabelle\w*|gewonnen|verloren|unentschieden|"
-        r"bvb|s04|hsv|tabellenf\w*)\b", re.IGNORECASE)
+        r"bvb|s04|hsv|tabellenf\w*|dortmund|bayern|bvb|hsv|schalke|paderborn|gladbach|leverkusen|pokal|anstoß|anstoss|erspiel\w*)\b", re.IGNORECASE)
     # Laenderspiele und internationale Wettbewerbe kennt OpenLigaDB (Bundesliga)
     # nicht -- die gehen an die normale Suche (2026-09-27: "Deutschland gegen
     # Griechenland, Startzeit" bekam den 4. Bundesliga-Spieltag, Robert sagte
@@ -5197,7 +5214,8 @@ class TXServer:
             return f"{wann}: {t1} gegen {t2} {end[0]['pointsTeam1']}:{end[0]['pointsTeam2']} (Endstand)"
         return f"{wann}: {t1} gegen {t2} (noch nicht gespielt)"
 
-    async def _bot_fussball_panel(self, frage: str, nurteam: bool = False) -> str:
+    async def _bot_fussball_panel(self, frage: str, nurteam: bool = False,
+                                  timeout: float = 15) -> str:
         """Auskunft aus dem Fussball-Panel (api/robert.php): alle Wettbewerbe,
         Live-Stand, geprueft gegen mehrere Quellen. Der Endpunkt gilt nur im
         Heimnetz, deshalb lokal ueber Traefik mit Host-Header. "" bei Fehler
@@ -5212,7 +5230,7 @@ class TXServer:
         if hit and time.time() - hit[0] < 300:
             return hit[1]
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as sess:
                 async with sess.get(url, params={"q": frage, **({"nurteam": "1"} if nurteam else {})},
                                     headers={"Host": host}, ssl=False) as resp:
                     if resp.status == 204:
@@ -5223,7 +5241,7 @@ class TXServer:
                     else:
                         text = (await resp.text()).strip()
         except Exception as e:
-            log.warning("KI-Funker: Fussball-Panel nicht erreichbar: %s", e)
+            log.warning("KI-Funker: Fussball-Panel nicht erreichbar: %s", repr(e))
             return ""
         self._panel_cache[schl] = (time.time(), text)
         return text
@@ -5614,7 +5632,7 @@ class TXServer:
         if "fussball" in themen:
             # Aus dem Fussball-Panel (30.11.), knapp gehalten; im Prompt nur bei
             # Claude (siehe _tagesprogramm_text), gemma4 haette zu viel Kontext
-            f = await self._bot_fussball_panel("Bundesliga")
+            f = await self._bot_fussball_panel("Bundesliga", timeout=60)
             zl = [x.rstrip() for x in f.splitlines()[1:] if x.strip()][:14]
             if zl:
                 out["fussball"] = ("Fußball (Stand beim Bauen, aktuelle Ergebnisse "
@@ -7145,8 +7163,8 @@ class TXServer:
         # Doppelpunkt aus der Stimmerkennung kommt -- es sprach nie jemanden an.
         if self._speaker_id_cfg().get("enabled"):
             system += ("\n\nVor jedem Funkspruch steht der per Stimme erkannte Sprecher "
-                       "('Funker' = unbekannt). Bekannte darfst du ab und zu mit Namen "
-                       "ansprechen, nie mit 'Funker'.")
+                       "('?' = unbekannt). Bekannte darfst du ab und zu mit Namen "
+                       "ansprechen, bei '?' lässt du die Anrede weg.")
         # Regel zum Tagesprogramm steht im statischen Teil (zwischengespeichert),
         # im Hinweis stehen nur die Daten.
         tp_text = self._tagesprogramm_text(bot)
@@ -7313,6 +7331,8 @@ class TXServer:
             else:
                 if who.endswith(" (du)"):
                     who = who[:-5]      # der andere KI-Funker
+                if who == "Funker":
+                    who = "?"           # unbekannt; "Funker" sprach das Modell als Anrede nach
                 k = konf.get(round(ts, 3))
                 # Uhrzeit je Spruch (2026-09-28, User-Idee): FESTE Uhrzeit statt
                 # "vor x Minuten", damit der Verlauf fuer den Prompt-Cache
