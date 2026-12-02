@@ -51,6 +51,124 @@ from scipy.signal import resample as sp_resample
 # Haupt-Bot aus voice.bot (Robert), sonst die id aus voice.bots_weitere.
 # asyncio-Tasks erben den Wert beim Anlegen, _bot_cfg() liest ihn.
 _BOT_KONTEXT: contextvars.ContextVar[str] = contextvars.ContextVar("frn_bot", default="")
+# Claude-Streaming (02.12.): bekommt jedes Text-Stueck, sobald es ankommt
+_BOT_STREAM_CB: contextvars.ContextVar = contextvars.ContextVar("frn_bot_stream_cb", default=None)
+
+
+class _Vorstart:
+    """Beginnt zu senden, sobald der ERSTE Satz von Claude komplett ist, waehrend
+    der Rest noch geschrieben wird (anthropic_stream). Der erste Satz geht erst
+    raus, wenn er die Kopf-Pruefungen besteht; scheitert eine, laeuft alles wie
+    bisher (self.tot). Den Rest haengt _bot_reply an, nachdem der volle Text
+    alle bisherigen Pruefungen durchlaufen hat."""
+    ENDE_RE = re.compile(r"[.!?][\"'“”»)]*\s")
+
+    def __init__(self, srv, room, room_name, bot, hist, heard_ts, trigger_ts, pruefen):
+        self.srv, self.room, self.room_name, self.bot = srv, room, room_name, bot
+        self.hist, self.heard_ts, self.trigger_ts, self.pruefen = hist, heard_ts, trigger_ts, pruefen
+        self.buf = ""
+        self.tot = False
+        self.task = None
+        self.quelle = None
+        self.gesprochen = ""
+        self.t0 = None
+        self.getastet = False
+        self.ueberholt = False
+        self.beendet = False
+
+    def neu(self):
+        """Zweiter Versuch (SKIP-Nachfrage): Puffer leeren, solange nichts laeuft."""
+        if self.task is None:
+            self.buf = ""
+            self.tot = False
+
+    def delta(self, d: str):
+        if self.task is not None or self.tot:
+            return
+        self.buf += d
+        for m in self.ENDE_RE.finditer(self.buf):
+            roh = self.buf[:m.end()].strip()
+            if len(roh) < 14:
+                continue
+            self._start(roh)
+            return
+
+    def _abbruch(self) -> bool:
+        self.ueberholt = bool(self.pruefen and self.srv._antwort_ueberholt(self.room_name, self.heard_ts))
+        return self.ueberholt
+
+    def _tx_start(self):
+        self.getastet = True
+        dt = time.time() - (self.t0 or time.time())
+        log.info("[%s] KI-Funker Sendebeginn: %.1fs nach erstem Satz (Vorstart)", self.room_name, dt)
+        self.srv.debug_trace_step(self.room_name, self.heard_ts, "Sende-Start", "ok",
+                                  dt, "Sender getastet, Übertragung beginnt (Vorstart)")
+
+    def _start(self, roh: str):
+        try:
+            srv, bot = self.srv, self.bot
+            if roh.upper().startswith("SKIP"):
+                self.tot = True
+                return
+            satz, _st = srv._emotion_abtrennen(roh, bot)
+            satz = srv._kopf_filter(satz, self.hist)
+            satz = re.sub(r"\s{2,}", " ", srv._EMOJI_RE.sub("", satz)).strip()
+            name = bot.get("name") or "Robert"
+            if len(satz) < 8 or srv._ERWISCHT_RE.match(satz):
+                self.tot = True
+                return
+            gehoert = next((x for t, w, x in self.hist
+                            if self.trigger_ts is not None and abs(t - self.trigger_ts) < 0.5
+                            and w != f"{name} (du)"), "")
+            if srv._nachgeplappert(satz, gehoert) > 0.6:
+                self.tot = True
+                return
+            letzte = max((t1 for _t0, t1, _x in srv._bot_own_tx.get(self.room_name, [])), default=0.0)
+            if time.time() - letzte < float(bot.get("conversation_window_s", 180)):
+                if srv._ohne_vorstellung(satz, name) != satz.strip():
+                    self.tot = True
+                    return
+            prev = srv._bot_own_tx.get(self.room_name, [])
+            if prev and time.time() - prev[-1][1] < float(bot.get("repeat_block_s", 3600)):
+                if difflib.SequenceMatcher(None, satz.lower(), prev[-1][2].lower()[:len(satz) + 10],
+                                           autojunk=False).ratio() > 0.55:
+                    self.tot = True
+                    return
+            if self._abbruch() or not srv._xtts_ist_aktiv(False):
+                self.tot = True
+                return
+            self.gesprochen = satz
+            self.t0 = time.time()
+            self.quelle = _SatzQuelle()
+            self.quelle.put(satz)
+            self.task = asyncio.create_task(srv._auto_send_voice(
+                self.room, self.quelle, bot.get("speaker") or "default",
+                on_tx_start=self._tx_start, abbruch=self._abbruch))
+            log.info("[%s] KI-Funker: Vorstart mit erstem Satz: %.80s", self.room_name, satz)
+        except Exception as e:
+            log.warning("[%s] KI-Funker Vorstart verworfen: %s", self.room_name, e)
+            self.tot = True
+
+    def beenden(self, rest: str = ""):
+        if self.beendet or self.quelle is None:
+            return
+        self.beendet = True
+        if rest.strip():
+            self.quelle.put(rest.strip())
+        self.quelle.close()
+
+
+class _SatzQuelle:
+    """Saetze, die waehrend des Sendens noch nachkommen (None = Ende)."""
+    def __init__(self):
+        self.q: asyncio.Queue = asyncio.Queue()
+
+    def put(self, t: str):
+        self.q.put_nowait(t)
+
+    def close(self):
+        self.q.put_nowait(None)
+
 # In welchem Raum gerade gehandelt wird (03.11., Einstellungen je Raum):
 # _bot_cfg() legt voice.bot.raeume[Raum] ueber die Grundwerte. "" = kein Raum
 # (Admin-Seite, Tagesprogramm, Status) -> Grundwerte wie bisher.
@@ -1930,9 +2048,19 @@ class TXServer:
 
         async def holen():
             try:
-                async for stueck in self._xtts_stream_8k(text, lang, speaker, url):
-                    puffer.extend(stueck)
-                    neu.set()
+                if isinstance(text, _SatzQuelle):
+                    # Vorstart: Satz fuer Satz, solange noch welche nachkommen
+                    while True:
+                        satz = await text.q.get()
+                        if satz is None:
+                            break
+                        async for stueck in self._xtts_stream_8k(satz, lang, speaker, url):
+                            puffer.extend(stueck)
+                            neu.set()
+                else:
+                    async for stueck in self._xtts_stream_8k(text, lang, speaker, url):
+                        puffer.extend(stueck)
+                        neu.set()
             except Exception as e:
                 status["fehler"] = e
             finally:
@@ -2075,6 +2203,8 @@ class TXServer:
                                                           abbruch=abbruch, lang=lang)
             if ergebnis is not None:
                 return ergebnis
+        if not isinstance(text, str):
+            return False        # Vorstart gibt es nur ueber den Stream
         try:
             pcm  = await self._get_voice_pcm(text, lang,
                                              speaker, force_xtts=force_xtts)
@@ -3826,6 +3956,34 @@ class TXServer:
         bisect.insort(hist, eintrag, key=lambda e: e[0])
         del hist[:-limit]
 
+    def _kopf_filter(self, text: str, hist: list) -> str:
+        """Textteil der Anrede-/Echo-Filter aus _bot_reply, fuer den ersten Satz
+        des Vorstarts (muss dasselbe Ergebnis liefern wie der Block dort)."""
+        a = text
+        namen = {"Robert", "Susi", "Funker"} | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
+        lab = "|".join(re.escape(n) for n in sorted(namen, key=len, reverse=True) if n and n != "?")
+        a = re.sub(r"^\s*(?:\?|" + lab + r")\s*:\s*", "", a)
+        for h in reversed(hist[-4:]):
+            ht = str(h[2] if len(h) > 2 else "").strip()
+            if len(ht) >= 8 and a.lower().startswith(ht.lower()):
+                rest = a[len(ht):].lstrip(" .,;:-!?")
+                if rest:
+                    a = rest[0].upper() + rest[1:]
+                break
+        a0 = a
+        a = re.sub(r"^.*?(?:Funker|unbekannt|Nachricht)[^\n]*?\bIch antworte (?:mal )?kurz[.!:]\s*", "", a, flags=re.S)
+        a = re.sub(r"(?<=[,.!?]\s)(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*|^(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*", "", a, flags=re.I)
+        a = re.sub(r"[,]?\s*\b(?:du\s+)?(?:alter\s+)?Funker(?=\s*[.!?,])", "", a, flags=re.I)
+        a = re.sub(r"\b(?:und|sag mal|na|ach)\s*,\s*", lambda m: "" if m.group(0).lower().startswith("und") else m.group(0), a, flags=re.I)
+        a = re.sub(r"\s{2,}", " ", a).strip()
+        if a != a0 and a:
+            a = re.sub(r"([.!?]\s)([a-zäöü])", lambda m: m.group(1) + m.group(2).upper(), a)
+        if not a:
+            a = text
+        if a[:1].islower():
+            a = a[0].upper() + a[1:]
+        return a
+
     @staticmethod
     def _nachgeplappert(antwort: str, gehoert: str) -> float:
         """Aehnlichkeit Antwort <-> ausloesender Spruch (0..1)."""
@@ -4794,6 +4952,7 @@ class TXServer:
             return
         self._bot_busy.add(room_name)
         heard_ts = time.time()
+        vs = None            # Vorstart (anthropic_stream), s. _Vorstart
         try:
             hist   = list(self._room_hist.get(room_name, []))
             # Spielwiese (11.11.): jedes Gespraech startet frisch -- sonst erbte
@@ -4843,9 +5002,19 @@ class TXServer:
                                  room_name, partner[1], "ja" if answer else "SKIP",
                                  "ja" if _ihr else "schweigt")
             if answer is None:
-                answer = await self._bot_ollama(bot, hist, search_query=search_query,
-                                                room_name=room_name, trace_ts=heard_ts,
-                                                zusatz=zusatz)
+                _tok = None
+                if (bot.get("anthropic_stream") and (bot.get("provider") or "").strip().lower() == "anthropic"
+                        and not fertig):
+                    vs = _Vorstart(self, room, room_name, bot, hist, heard_ts, trigger_ts,
+                                   not nachlegen and not vorrang and trigger_ts is not None)
+                    _tok = _BOT_STREAM_CB.set(vs.delta)
+                try:
+                    answer = await self._bot_ollama(bot, hist, search_query=search_query,
+                                                    room_name=room_name, trace_ts=heard_ts,
+                                                    zusatz=zusatz)
+                finally:
+                    if _tok is not None:
+                        _BOT_STREAM_CB.reset(_tok)
             if not answer:
                 fehler = self._debug_trace_get(room_name, heard_ts).get("llm_fehler")
                 if fehler:
@@ -4866,6 +5035,9 @@ class TXServer:
                     # nachfragen, mit ausdruecklichem Hinweis.
                     log.info("[%s] KI-Funker: beim Namen gerufen, Modell sagte SKIP -- zweiter Versuch",
                              room_name)
+                    if vs is not None:
+                        vs.neu()
+                    _tok2 = _BOT_STREAM_CB.set(vs.delta) if vs is not None else None
                     answer = await self._bot_ollama(
                         bot, hist, search_query=search_query, room_name=room_name,
                         trace_ts=heard_ts,
@@ -4873,6 +5045,8 @@ class TXServer:
                                "Du wurdest gerade direkt mit Namen angesprochen. Antworte kurz und "
                                "locker auf den letzten Spruch, antworte nicht mit SKIP. Bei persoenlichen "
                                "Fragen reicht eine kurze, harmlose Antwort, ohne etwas zu erfinden.")
+                    if _tok2 is not None:
+                        _BOT_STREAM_CB.reset(_tok2)
             if not answer:
                 if duett_andere:
                     self._duett_planen(room, room_name, duett_andere[0], duett_andere[1],
@@ -4939,6 +5113,22 @@ class TXServer:
             # "Funker" ist nur die Beschriftung fuer unbekannte Sprecher im Verlauf
             # (01.12.: Haiku sprach die Leute damit an und las sogar seine
             # Ueberlegung "Die letzte Nachricht ist vom Funker, unbekannt ..." vor).
+            # Echo (02.12.: Haiku gab "?: Wieder geht's, Robert. Bitte schoen, Gottfried."
+            # = die Verlaufszeile mit Absender-Label vor der eigentlichen Antwort aus):
+            # fuehrendes "Label:" und eine woertlich wiederholte Verlaufszeile entfernen.
+            _ae = answer
+            _namen = {"Robert", "Susi", "Funker"} | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
+            _lab = "|".join(re.escape(n) for n in sorted(_namen, key=len, reverse=True) if n and n != "?")
+            answer = re.sub(r"^\s*(?:\?|" + _lab + r")\s*:\s*", "", answer)
+            for _h in reversed(hist[-4:]):
+                _ht = str(_h[2] if len(_h) > 2 else "").strip()
+                if len(_ht) >= 8 and answer.lower().startswith(_ht.lower()):
+                    _rest = answer[len(_ht):].lstrip(" .,;:-!?")
+                    if _rest:
+                        answer = _rest[0].upper() + _rest[1:]
+                    break
+            if answer != _ae:
+                log.info("[%s] KI-Funker: Label/Echo der Verlaufszeile entfernt", room_name)
             _a0 = answer
             answer = re.sub(r"^.*?(?:Funker|unbekannt|Nachricht)[^\n]*?\bIch antworte (?:mal )?kurz[.!:]\s*", "", answer, flags=re.S)
             answer = re.sub(r"(?<=[,.!?]\s)(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*|^(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*", "", answer, flags=re.I)
@@ -5006,10 +5196,33 @@ class TXServer:
                 ueberholt = pruefen and self._antwort_ueberholt(room_name, heard_ts)
                 return ueberholt
 
-            # Schon jetzt pruefen spart bei vollem Kanal das TTS
-            sent = (not _abbruch()) and await self._auto_send_voice(
-                room, answer, stimmung or bot.get("speaker") or "default",
-                on_tx_start=_on_tx_start, abbruch=_abbruch)
+            sent = None
+            if vs is not None and vs.task is not None:
+                # Vorstart laeuft schon: Rest anhaengen und auf das Ende warten
+                t0 = vs.t0
+                _an = answer.strip()
+                if _an.startswith(vs.gesprochen):
+                    _rest = _an[len(vs.gesprochen):].strip()
+                else:
+                    _rest = ""
+                    log.warning("[%s] KI-Funker: Vorstart weicht vom fertigen Text ab -- nur erster Satz "
+                                "gesendet. Gesprochen: %.60s | Fertig: %.60s", room_name, vs.gesprochen, _an)
+                vs.beenden(_rest)
+                try:
+                    sent = await vs.task
+                except Exception as e:
+                    log.warning("[%s] KI-Funker: Vorstart-Senden fehlgeschlagen: %s", room_name, e)
+                    sent = False
+                ueberholt = vs.ueberholt
+                if not sent and not vs.getastet and not ueberholt:
+                    log.info("[%s] KI-Funker: Vorstart nicht gesendet -- normaler Weg", room_name)
+                    sent = None
+                    t0 = time.time()
+            if sent is None:
+                # Schon jetzt pruefen spart bei vollem Kanal das TTS
+                sent = (not _abbruch()) and await self._auto_send_voice(
+                    room, answer, stimmung or bot.get("speaker") or "default",
+                    on_tx_start=_on_tx_start, abbruch=_abbruch)
             t1   = time.time()
             if ueberholt:
                 log.info("[%s] KI-Funker: Antwort überholt, nicht gesendet: %.80s", room_name, answer)
@@ -5061,6 +5274,8 @@ class TXServer:
             self.debug_trace_step(room_name, heard_ts, "Fehler", "error",
                                   detail=str(e)[:200], final=True)
         finally:
+            if vs is not None and vs.task is not None and not vs.beendet:
+                vs.beenden("")       # Antwort verworfen/Fehler: Sendung nach dem ersten Satz beenden
             self._bot_busy.discard(room_name)
             ruf = self._bot_vorgemerkt.pop(room_name, None)
             if ruf and time.time() - (ruf[3] or 0.0) < 120:
@@ -8005,8 +8220,21 @@ class TXServer:
                 "system": system, "messages": msgs,
                 "thinking": {"type": "disabled"},
                 "output_config": {"effort": (bot.get("anthropic_effort") or "low").strip()}}
+        if bot.get("anthropic_cache", True):
+            # Prompt-Cache (02.12.): System-Prompt (Persona, Regeln, Tagesprogramm)
+            # steht bei jeder Anfrage gleich vorn -> aus dem Cache kommt der erste
+            # Token schneller und die Eingabe kostet 90 % weniger. Wirkt erst ab
+            # der Mindestgroesse des Modells, sonst still ohne Effekt.
+            body["system"] = [{"type": "text", "text": system,
+                               "cache_control": {"type": "ephemeral"}}]
         hdrs = {"x-api-key": key, "anthropic-version": "2023-06-01",
                 "content-type": "application/json"}
+        _cb = _BOT_STREAM_CB.get()
+        if _cb and bot.get("anthropic_stream"):
+            erg = await self._llm_anthropic_stream(bot, body, hdrs, model, _cb)
+            if erg is not None:
+                return erg
+            log.info("KI-Funker: Claude-Streaming ohne Ergebnis -- normaler Aufruf")
         for versuch in range(2):
             try:
                 timeout = aiohttp.ClientTimeout(total=float(bot.get("anthropic_timeout_s", 20) or 20))
@@ -8028,8 +8256,11 @@ class TXServer:
                                if isinstance(b, dict) and b.get("type") == "text").strip()
                 u = data.get("usage") or {}
                 if u:
-                    log.info("KI-Funker Claude Token: %s ein, %s aus (%s)", u.get("input_tokens"),
-                             u.get("output_tokens"), model)
+                    log.info("KI-Funker Claude Token: %s ein, %s aus (%s)%s", u.get("input_tokens"),
+                             u.get("output_tokens"), model,
+                             (" Cache: %s gelesen, %s geschrieben" % (u.get("cache_read_input_tokens"),
+                              u.get("cache_creation_input_tokens"))) if (u.get("cache_read_input_tokens")
+                              or u.get("cache_creation_input_tokens")) else "")
                     self._claude_usage_buchen(u, bot)
                 return re.sub(r"\s{2,}", " ", self._EMOJI_RE.sub("", text)).strip()
             err = data.get("error") if isinstance(data, dict) else None
@@ -8044,6 +8275,63 @@ class TXServer:
             self._llm_fehler_merken(room_name, trace_ts, f"Claude HTTP {status}: {fehler}")
             return ""
         return ""
+
+    async def _llm_anthropic_stream(self, bot: dict, body: dict, hdrs: dict,
+                                    model: str, cb) -> str | None:
+        """Wie der normale Aufruf, aber mit stream=true: cb(text) bekommt jedes
+        Stueck sofort. Rueckgabe wie _llm_anthropic; None = es kam gar nichts
+        (Aufrufer macht den normalen Aufruf)."""
+        teile: list[str] = []
+        usage: dict = {}
+        stop = ""
+        try:
+            timeout = aiohttp.ClientTimeout(total=float(bot.get("anthropic_timeout_s", 20) or 20))
+            async with aiohttp.ClientSession(timeout=timeout) as sess:
+                async with sess.post("https://api.anthropic.com/v1/messages",
+                                     json=dict(body, stream=True), headers=hdrs) as resp:
+                    if resp.status != 200:
+                        log.warning("KI-Funker Claude-Stream HTTP %d: %s", resp.status,
+                                    (await resp.text())[:160])
+                        return None
+                    async for raw in resp.content:
+                        zeile = raw.decode("utf-8", "replace").strip()
+                        if not zeile.startswith("data:"):
+                            continue
+                        try:
+                            d = json.loads(zeile[5:].strip())
+                        except ValueError:
+                            continue
+                        t = d.get("type")
+                        if t == "content_block_delta":
+                            dl = d.get("delta") or {}
+                            if dl.get("type") == "text_delta" and dl.get("text"):
+                                teile.append(dl["text"])
+                                try:
+                                    cb(dl["text"])
+                                except Exception as e:
+                                    log.warning("KI-Funker Stream-Callback: %s", e)
+                        elif t == "message_start":
+                            usage.update((d.get("message") or {}).get("usage") or {})
+                        elif t == "message_delta":
+                            usage.update(d.get("usage") or {})
+                            stop = (d.get("delta") or {}).get("stop_reason") or stop
+                        elif t == "error":
+                            raise RuntimeError(str(d.get("error"))[:160])
+        except Exception as e:
+            log.warning("KI-Funker Claude-Stream abgebrochen: %s", e)
+            if not teile:
+                return None
+        if stop == "refusal":
+            return ""
+        if usage:
+            log.info("KI-Funker Claude Token: %s ein, %s aus (%s) [Stream]%s", usage.get("input_tokens"),
+                     usage.get("output_tokens"), model,
+                     (" Cache: %s gelesen, %s geschrieben" % (usage.get("cache_read_input_tokens"),
+                      usage.get("cache_creation_input_tokens"))) if (usage.get("cache_read_input_tokens")
+                      or usage.get("cache_creation_input_tokens")) else "")
+            self._claude_usage_buchen(usage, bot)
+        text = "".join(teile).strip()
+        return re.sub(r"\s{2,}", " ", self._EMOJI_RE.sub("", text)).strip()
 
     async def _llm_mistral(self, bot: dict, system: str, messages: list,
                            room_name: str = "", trace_ts: float | None = None) -> str:
@@ -8769,6 +9057,19 @@ class TXServer:
                 k = body["mistral_api_key"].strip()
                 if k != self._TOKEN_MASK:
                     bot["mistral_api_key"] = k
+            # Claude (02.12.): Modell, Schluessel, Denkaufwand, Prompt-Cache
+            if "anthropic_api_key" in body and isinstance(body["anthropic_api_key"], str):
+                k = body["anthropic_api_key"].strip()
+                if k != self._TOKEN_MASK:
+                    bot["anthropic_api_key"] = k
+            if isinstance(body.get("anthropic_model"), str) and body["anthropic_model"].strip():
+                bot["anthropic_model"] = body["anthropic_model"].strip()
+            if body.get("anthropic_effort") in ("low", "medium", "high"):
+                bot["anthropic_effort"] = body["anthropic_effort"]
+            if "anthropic_cache" in body:
+                bot["anthropic_cache"] = bool(body["anthropic_cache"])
+            if "anthropic_stream" in body:
+                bot["anthropic_stream"] = bool(body["anthropic_stream"])
             if isinstance(body.get("mistral_model"), str) and body["mistral_model"].strip():
                 bot["mistral_model"] = body["mistral_model"].strip()
             if body.get("mistral_reasoning_effort") in ("low", "medium", "high"):
@@ -8946,11 +9247,16 @@ class TXServer:
         out["control"]   = dict(self._BOT_DEFAULTS["control"], **(bot.get("control") or {}))
         out["ollama_token"]   = self._TOKEN_MASK if bot.get("ollama_token") else ""
         out["gemini_api_key"] = self._TOKEN_MASK if bot.get("gemini_api_key") else ""
-        for geheim in ("mistral_api_key", "openrouter_api_key", "ollama_cloud_api_key"):
+        for geheim in ("mistral_api_key", "openrouter_api_key", "ollama_cloud_api_key",
+                       "anthropic_api_key"):
             if geheim in out:
                 out[geheim] = self._TOKEN_MASK if bot.get(geheim) else ""
         out.setdefault("mistral_model", "ministral-14b-latest")
         out.setdefault("mistral_reasoning_effort", "low")
+        out.setdefault("anthropic_model", "claude-haiku-5-5")
+        out.setdefault("anthropic_effort", "low")
+        out.setdefault("anthropic_cache", True)
+        out.setdefault("anthropic_stream", False)
         out.setdefault("ausweich_provider", "")
         out.setdefault("ausweich_nach_s", 15)
         out.setdefault("ausweich2_provider", "")

@@ -2125,6 +2125,7 @@ audio {
           <label>KI-Anbieter</label>
           <select id="bot-provider" onchange="updateBotProvider()" autocomplete="off">
             <option value="ollama">Lokal / eigener Server (Ollama)</option>
+            <option value="anthropic">Claude (Anthropic, Haiku)</option>
             <option value="gemini">Google Gemini (Cloud, schnell)</option>
             <option value="mistral">Mistral (Frankreich, Cloud)</option>
             <option value="ollama_cloud">Ollama Cloud (USA)</option>
@@ -2212,6 +2213,32 @@ audio {
         <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
           Ohne Guthaben geht nur beam, und das nur vorübergehend kostenlos (Server in den USA).
           Endet das Angebot, wird Ollama Cloud für eine Stunde übersprungen und es bleibt beim Schweigen.
+        </div>
+      </div>
+      <div class="prov-anthropic">
+        <div class="form-grid" style="margin-top:8px">
+          <div class="form-field" style="flex:2">
+            <label>Claude-Modell</label>
+            <input type="text" id="bot-anthropic-model" list="anthropic-model-list" placeholder="claude-haiku-5-5" autocomplete="off">
+            <datalist id="anthropic-model-list"><option value="claude-haiku-5-5"><option value="claude-sonnet-5-5"></datalist>
+          </div>
+          <div class="form-field" style="flex:0 0 160px">
+            <label>Denkaufwand</label>
+            <select id="bot-anthropic-effort" autocomplete="off">
+              <option value="low">wenig (schnell)</option>
+              <option value="medium">mittel</option>
+              <option value="high">viel (langsam)</option>
+            </select>
+          </div>
+          <div class="form-field" style="flex:2">
+            <label>Anthropic API-Key <span style="color:var(--muted)">(console.anthropic.com)</span></label>
+            <input type="password" id="bot-anthropic-key" autocomplete="new-password" placeholder="Claude-Schlüssel">
+          </div>
+        </div>
+        <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
+          <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="bot-anthropic-cache"> Prompt-Cache (schnellerer erster Token, billigere Eingabe)</label><br>
+          <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="bot-anthropic-stream"> Vorstart: sofort sprechen, sobald der erste Satz fertig ist (spart ca. 0,5 s; bei Problemen ausschalten)</label><br>
+          Bei Claude hängen die GPU-Box und die Ausweich-Anbieter hinten dran (Reihenfolge siehe KI-Dienste).
         </div>
       </div>
       <div class="prov-mistral">
@@ -5240,6 +5267,7 @@ function updateBotProvider() {
   document.querySelectorAll(".prov-gemini").forEach(e => e.style.display = (p === "gemini" || (p === "ollama" && document.getElementById("bot-ausweich2").value === "gemini")) ? "" : "none");
   // Mistral-Felder auch zeigen, wenn Mistral nur als Ausweich dient
   const aw = document.getElementById("bot-ausweich").value === "mistral";
+  document.querySelectorAll(".prov-anthropic").forEach(e => e.style.display = p === "anthropic" ? "" : "none");
   document.querySelectorAll(".prov-mistral").forEach(e => e.style.display = (p === "mistral" || (p === "ollama" && aw)) ? "" : "none");
   document.querySelectorAll(".prov-ausweich").forEach(e => e.style.display = p === "ollama" ? "" : "none");
   const aw2 = document.getElementById("bot-ausweich2").value === "ollama_cloud";
@@ -5322,6 +5350,11 @@ async function loadBotAdmin() {
     loadBotsWeitere();
     document.getElementById("bot-gemini-model").value = d.gemini_model || "";
     document.getElementById("bot-gemini-key").value   = d.gemini_api_key || "";
+    document.getElementById("bot-anthropic-model").value  = d.anthropic_model || "claude-haiku-5-5";
+    document.getElementById("bot-anthropic-effort").value = d.anthropic_effort || "low";
+    document.getElementById("bot-anthropic-key").value    = d.anthropic_api_key || "";
+    document.getElementById("bot-anthropic-cache").checked = d.anthropic_cache !== false;
+    document.getElementById("bot-anthropic-stream").checked = !!d.anthropic_stream;
     document.getElementById("bot-mistral-model").value  = d.mistral_model || "ministral-14b-latest";
     document.getElementById("bot-mistral-effort").value = d.mistral_reasoning_effort || "low";
     document.getElementById("bot-mistral-key").value    = d.mistral_api_key || "";
@@ -5790,6 +5823,11 @@ async function saveBotAdmin() {
     ollama_token:          document.getElementById("bot-ollama-token").value,
     gemini_model:          document.getElementById("bot-gemini-model").value,
     gemini_api_key:        document.getElementById("bot-gemini-key").value,
+    anthropic_model:       document.getElementById("bot-anthropic-model").value,
+    anthropic_effort:      document.getElementById("bot-anthropic-effort").value,
+    anthropic_api_key:     document.getElementById("bot-anthropic-key").value,
+    anthropic_cache:       document.getElementById("bot-anthropic-cache").checked,
+    anthropic_stream:      document.getElementById("bot-anthropic-stream").checked,
     mistral_model:         document.getElementById("bot-mistral-model").value,
     mistral_reasoning_effort: document.getElementById("bot-mistral-effort").value,
     mistral_api_key:       document.getElementById("bot-mistral-key").value,
