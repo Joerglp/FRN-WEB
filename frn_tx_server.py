@@ -10,6 +10,26 @@ Usage:
                              [--host 0.0.0.0] [--port 8765]
                              [--frn-server localhost] [--frn-port 10024]
                              [--users tx_users.json] [--rooms tx_rooms.json]
+
+Orientierung (Datei ist gross: mit `grep -n "# ──" frn_tx_server.py` springen)
+--------------------------------------------------------------------------
+Vor der Klasse TXServer: _Vorstart (Sendestart nach dem ersten Satz), _SatzQuelle,
+GSM-Encoder/-Decoder, FRNTXRoom (FRN-Verbindung, TX anfordern/senden), Auth-Helfer.
+In TXServer, nach den Abschnittsmarkern `# ──`:
+    Config loading / Token management / Clips   Einstellungen laden, Login, Schnelltasten
+    Auto-Antwort bei Namensnennung              on_transcript (Einstieg aus der Pipeline)
+    XTTS stueckweise / _auto_send_voice*        Sprachausgabe und Senden
+    KI-Funker                                   _BOT_DEFAULTS, _GRENZEN, _bot_cfg, Namensruf
+    Sprecher-Erkennung, Sprachmodus             Speaker-ID, Gespraechsfaehigkeit
+    Statusseite                                 /status
+    Tagesrueckblick, Nachrichten, Nachgang      Hintergrundjobs des Bots, Plaene
+    KI-Dienste im Ueberblick                    Provider-Kette (_llm_*)
+    Spielwiese                                  Robert und Susi unter sich
+    Robert-Gespraechsanalyse                    Debug-Auswertung
+    HTTP handlers / Admin API / Konten          Weboberflaeche und Admin (handle_admin_*)
+    WebSocket / Archiv-Handler / App            Routen (`add_get`/`add_post` in der App)
+    Entry point                                 main(): Pipeline und Dienste starten
+Einstellungen und ihre Orte: docs/EINSTELLUNGEN.md, Gesamtkarte: docs/ARCHITEKTUR.md.
 """
 
 import argparse
@@ -2445,14 +2465,6 @@ class TXServer:
         # siehe _llm_ollama. Konfigurierbar, da der Wert bei Bedarf noch
         # nach oben angepasst wird.
         "ollama_num_ctx": 97280,
-        # Max. Antwortlaenge in Tokens. Konfigurierbar (statt fest 150),
-        # weil manche Modelle (z.B. lfm2.5, getestet 2026-08-14) intern
-        # laenger "denken" bevor die eigentliche Antwort kommt -- bei zu
-        # knappem Budget bricht die Antwort mitten im Denken ab und wird
-        # dadurch komplett verworfen (siehe <think>-Kaputt-Filter in
-        # _bot_ollama). Bewusst NICHT pauschal global hochgesetzt, damit
-        # das eingespielte Hauptmodell (kurze, knappe CB-Antworten) nicht
-        # beeinflusst wird -- pro Bot-Konfiguration einstellbar.
         # Temperatur fuer Roberts Antworten, gilt fuer Ollama UND Gemini
         # (2026-09-23 konfigurierbar gemacht, vorher fest 0.4 bzw. 0.6).
         # Niedrig = sachlich und wiederholt sich, hoch = abwechslungsreicher,
@@ -2466,6 +2478,14 @@ class TXServer:
         # Erlaubte Stimmungen (Komma). Leer = die des thorsten_emotional-
         # Modells. Was nicht in der Liste steht, wird verworfen.
         "emotion_list": "neutral, amused, surprised, sleepy",
+        # Max. Antwortlaenge in Tokens. Konfigurierbar (statt fest 150),
+        # weil manche Modelle (z.B. lfm2.5, getestet 2026-08-14) intern
+        # laenger "denken" bevor die eigentliche Antwort kommt -- bei zu
+        # knappem Budget bricht die Antwort mitten im Denken ab und wird
+        # dadurch komplett verworfen (siehe <think>-Kaputt-Filter in
+        # _bot_ollama). Bewusst NICHT pauschal global hochgesetzt, damit
+        # das eingespielte Hauptmodell (kurze, knappe CB-Antworten) nicht
+        # beeinflusst wird -- pro Bot-Konfiguration einstellbar.
         "ollama_num_predict": 150,
         # Personen-Gedaechtnis: manuell gepflegte Notizen pro Name, siehe
         # _bot_build_prompt. Liste aus {"name": ..., "notes": ...}.
