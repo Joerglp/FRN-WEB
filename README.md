@@ -67,7 +67,7 @@ cd FRN-WEB
 Das Skript führt in sieben Schritten durch die Einrichtung und legt alles unter `config/` an:
 
 1. **Betriebsart** – Docker oder nativ (Python + systemd, z. B. Raspberry Pi). Prüft Docker bzw. Python ≥ 3.10, `ffmpeg`, `libgsm1` und die Python-Pakete; Fehlendes kann es per `apt` nachinstallieren.
-2. **Basis oder mit KI** – kopiert die passende Vorlage nach `config/config.json`.
+2. **Basis oder mit KI** – kopiert die passende Vorlage nach `config/config.json`. Bei „Mit KI“ fragt es danach das Sprachmodell des KI-Funkers ab (Claude, Mistral, Gemini oder eigener Ollama-Server, dazu optional ein Ersatzmodell) und trägt den Schlüssel direkt in die Config ein (Rechte 600); „später im Admin“ ist möglich.
 3. **FRN-Server** – Adresse und Port, mit Verbindungstest.
 4. **Icecast und Oberfläche** – bei Docker zufällige Icecast-Passwörter in `config/icecast.xml`, nativ wird das Passwort aus `/etc/icecast2/icecast.xml` übernommen.
 5. **Admin-Konto** für die Weboberfläche (Passwort als PBKDF2-Hash in `config/tx_users.json`).

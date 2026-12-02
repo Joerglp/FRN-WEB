@@ -147,12 +147,68 @@ info "  1) Basis    – Mithören, Senden, Archiv (keine KI-Server nötig)"
 info "  2) Mit KI   – zusätzlich Transkription, Sprachausgabe, KI-Funker"
 info "               (Whisper-/TTS-/LLM-Dienste laufen separat, siehe README)"
 frage VAR "Auswahl" "1"
+KI_NEU=0
 VORLAGE="$CFG/config.json.example"; [ "$VAR" = 2 ] && VORLAGE="$CFG/config.ai.json.example"
 if darf_schreiben "$CFG/config.json"; then
     cp "$VORLAGE" "$CFG/config.json"; chmod 600 "$CFG/config.json"
     ok "config/config.json aus $(basename "$VORLAGE") angelegt"
+    if [ "$VAR" = 2 ]; then KI_NEU=1; fi
 else
     info "  config/config.json bleibt, wie sie ist."
+fi
+
+# ── 2b. Sprachmodell des KI-Funkers (nur bei "Mit KI" und frisch angelegter Config) ──
+if [ "$KI_NEU" = 1 ]; then
+    titel "2b/7 Sprachmodell für den KI-Funker"
+    info "  Womit soll der KI-Funker denken? (Schlüssel landen nur in config/config.json, Rechte 600)"
+    info "  1) Claude (Anthropic)      – empfohlen, schnell, Schlüssel nötig"
+    info "  2) Mistral                 – Schlüssel nötig"
+    info "  3) Gemini (Google)         – Schlüssel nötig, es gibt eine kostenlose Stufe"
+    info "  4) Eigener Ollama-Server   – Adresse und Modell, kein Schlüssel"
+    info "  5) Später im Admin einstellen"
+    frage KI_AUSW "Auswahl" "5"
+    KI_PROV=""; KI_KEY=""; KI_URL=""; KI_MODELL=""
+    case "$KI_AUSW" in
+        1) KI_PROV=anthropic ;;
+        2) KI_PROV=mistral ;;
+        3) KI_PROV=gemini ;;
+        4) KI_PROV=ollama
+           frage KI_URL "Ollama-Adresse" "http://localhost:11434"
+           frage KI_MODELL "Modellname" "qwen3:14b" ;;
+        *) info "  Bleibt offen: Admin › Robert › KI-Funker." ;;
+    esac
+    if [ -n "$KI_PROV" ] && [ "$KI_PROV" != ollama ]; then
+        read -r -s -p "  API-Schlüssel (Eingabe bleibt unsichtbar, leer = später im Admin): " KI_KEY || true; echo
+        if [ -z "$KI_KEY" ]; then warn "Ohne Schlüssel antwortet der KI-Funker nicht, bis er im Admin eingetragen ist."; fi
+    fi
+    KI_AW=""
+    if [ -n "$KI_PROV" ]; then
+        info "  Ersatz, falls das Modell ausfällt oder zu lange braucht:"
+        info "  1) keiner   2) Mistral   3) Gemini   (Schlüssel dafür trägst du im Admin ein)"
+        frage KI_AW_AUSW "Auswahl" "1"
+        case "$KI_AW_AUSW" in 2) KI_AW=mistral ;; 3) KI_AW=gemini ;; esac
+        if [ "$KI_AW" = "$KI_PROV" ]; then KI_AW=""; fi
+    fi
+    if [ -n "$KI_PROV" ]; then
+        KI_KEY="$KI_KEY" python3 - "$CFG/config.json" "$KI_PROV" "$KI_URL" "$KI_MODELL" "$KI_AW" <<'PY'
+import json, os, sys
+p, prov, url, modell, aw = sys.argv[1:]
+c = json.load(open(p, encoding="utf-8"))
+b = c.setdefault("voice", {}).setdefault("bot", {})
+b["provider"] = prov
+key = os.environ.get("KI_KEY", "")
+if prov == "ollama":
+    b["ollama_url"] = url
+    if modell: b["ollama_model"] = modell
+elif key:
+    b[prov + "_api_key"] = key
+if aw:
+    b["ausweich_provider"] = aw
+json.dump(c, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+PY
+        chmod 600 "$CFG/config.json"
+        ok "Sprachmodell: $KI_PROV${KI_AW:+, Ersatz: $KI_AW}"
+    fi
 fi
 
 # ── 3. FRN-Server ───────────────────────────────────────────────────────────
