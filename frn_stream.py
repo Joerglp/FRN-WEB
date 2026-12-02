@@ -908,6 +908,19 @@ class RoomRecorder:
                 name = f"{base}-{n}"
         meta_path = self.wav_dir / f"{name}.meta"
 
+        # Rohfassung vor der Aufbereitung ablegen (2026-12-02): daraus entrauscht die
+        # GPU-Box die Hoerfassung fuers Archiv. Whisper bekommt sie nicht.
+        try:
+            raw_dir = self.wav_dir / "raw"
+            raw_dir.mkdir(exist_ok=True)
+            with wave.open(str(raw_dir / f"{name}.wav"), "wb") as rf:
+                rf.setnchannels(1)
+                rf.setsampwidth(self.SAMPLE_WIDTH)
+                rf.setframerate(self.SAMPLE_RATE)
+                rf.writeframes(pcm_data)
+        except Exception as e:
+            log.debug("[%s] Rohfassung nicht geschrieben: %s", self.room_name, e)
+
         pcm_data = self._clean_audio(pcm_data, self.room_name, callsign)
 
         # WAV schreiben

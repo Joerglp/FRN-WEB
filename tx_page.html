@@ -2582,6 +2582,24 @@ body { transition: margin .25s ease; }
       </div>
 
       <div class="adm-card">
+        <div class="adm-card-title">🎧 Archiv: entrauschte Fassung zum Anhören</div>
+        <div class="adm-card-sub">Legt zu jedem neuen Archiv-Eintrag zusätzlich eine entrauschte Aufnahme an (Rauschfilter auf der GPU-Box,
+          Port 9007). Im Archiv spielt der Player diese Fassung, der Knopf „Whisper-Fassung" wechselt zu dem, was Whisper bekommen hat.
+          <b>Whisper selbst bekommt weiter die ungefilterte Aufnahme</b> – mit Filter wurde die Erkennung in den Tests schlechter.
+          Nur für neue Einträge; ist die Box nicht erreichbar, bleibt es bei der alten Fassung.</div>
+        <label class="adm-sw">
+          <input type="checkbox" id="dn-enabled" autocomplete="off">
+          <span class="adm-sw-text">Entrauschte Fassung anlegen</span>
+        </label>
+        <div class="adm-fields wide">
+          <div class="form-field">
+            <label>Adresse des Entrausch-Dienstes</label>
+            <input type="text" id="dn-url" maxlength="300" autocomplete="off" placeholder="http://192.0.0.17:9007/denoise">
+          </div>
+        </div>
+      </div>
+
+      <div class="adm-card">
         <div class="adm-card-title">🏷 Seitentitel</div>
         <div class="adm-card-sub">Kopfzeile der Stream-Seite. Gilt ab dem nächsten Laden der Seite.</div>
         <div class="adm-fields wide">
@@ -4475,6 +4493,17 @@ function closeLast() {
   document.body.classList.remove("last-open");
   document.querySelectorAll("#last-list audio").forEach(a => a.pause());
 }
+function lastFassung(btn) {
+  const a = btn.parentElement.querySelector("audio");
+  if (!a) return;
+  const t = a.currentTime, spielt = !a.paused;
+  const zuOrig = btn.dataset.modus !== "orig";
+  btn.dataset.modus = zuOrig ? "orig" : "clean";
+  btn.textContent = zuOrig ? "Entrauscht" : "Whisper-Fassung";
+  a.src = _lastAudioUrl(zuOrig ? btn.dataset.orig : btn.dataset.clean);
+  a.addEventListener("loadedmetadata", () => { try { a.currentTime = t; } catch (e) {} if (spielt) a.play().catch(() => {}); }, { once: true });
+  a.load();
+}
 function _lastAudioUrl(datei) {
   const ogg = document.createElement("audio").canPlayType('audio/ogg; codecs="opus"');
   return "/api/archive/audio/" + encodeURIComponent(datei) + (ogg ? "" : "?fmt=m4a");
@@ -4497,7 +4526,9 @@ async function loadLast() {
         <div class="l-head"><span>${esc(zeit)}</span><span class="l-call">${esc(e.callsign || "?")}</span>
           ${scope === "alle" ? `<span>${esc(e.room || "")}</span>` : ""}<span>${esc(String(e.duration_s))} s</span></div>
         <div class="l-text">${leer ? "(kein Text)" : esc(text)}</div>
-        ${e.has_audio ? `<audio controls preload="none" src="${_lastAudioUrl(e.audio_file)}"></audio>` : ""}
+        ${e.has_audio ? (e.audio_clean
+          ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><audio controls preload="none" src="${_lastAudioUrl(e.audio_clean)}"></audio><button type="button" data-modus="clean" data-clean="${esc(e.audio_clean)}" data-orig="${esc(e.audio_file)}" onclick="lastFassung(this)" style="font:inherit;font-size:.75rem;padding:3px 8px;background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:4px;cursor:pointer">Whisper-Fassung</button></div>`
+          : `<audio controls preload="none" src="${_lastAudioUrl(e.audio_file)}"></audio>`) : ""}
       </div>`;
     });
     box.innerHTML = zeilen.length ? zeilen.join("") : `<div class="l-row" style="color:var(--muted)">Keine Funksprüche gefunden.</div>`;
@@ -6497,7 +6528,7 @@ async function loadAudioSettings() {
               (d.error === "unauthorized" ? "Sitzung abgelaufen — bitte neu anmelden" : (d.error || r.status)), "error");
       return;
     }
-    const w = d.whisper || {}, k = d.archive_auto_kleben || {}, u = d.ui || {};
+    const w = d.whisper || {}, k = d.archive_auto_kleben || {}, u = d.ui || {}, dn = d.archive_denoise || {};
     document.getElementById("wh-url").value      = w.remote_url || "";
     document.getElementById("wh-prompt").value   = w.initial_prompt || "";
     document.getElementById("wh-hotwords").value = w.hotwords || "";
@@ -6507,6 +6538,8 @@ async function loadAudioSettings() {
     document.getElementById("kl-enabled").checked = k.enabled !== false;
     document.getElementById("kl-gap").value       = k.max_gap_s ?? 2;
     document.getElementById("kl-total").value     = k.max_total_s ?? 90;
+    document.getElementById("dn-enabled").checked = !!dn.enabled;
+    document.getElementById("dn-url").value       = dn.url || "";
     document.getElementById("ui-title").value     = u.title || "";
     document.getElementById("ui-subtitle").value  = u.subtitle || "";
   } catch(e) { showMsg("msg-audio", "Fehler beim Laden: " + e, "error"); }
@@ -6523,6 +6556,10 @@ async function saveAudioSettings() {
       enabled:     document.getElementById("kl-enabled").checked,
       max_gap_s:   numOderStandard("kl-gap", 2),
       max_total_s: numOderStandard("kl-total", 90),
+    },
+    archive_denoise: {
+      enabled: document.getElementById("dn-enabled").checked,
+      url:     document.getElementById("dn-url").value,
     },
     ui: {
       title:    document.getElementById("ui-title").value,

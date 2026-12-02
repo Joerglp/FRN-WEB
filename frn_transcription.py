@@ -1398,6 +1398,13 @@ class TranscriptionPipeline:
                 removed += 1
             except Exception:
                 pass
+        # Rohfassungen (Unterordner raw/) gleich alt weg
+        for p in (self.wav_dir / "raw").glob("*.wav"):
+            try:
+                if datetime.fromtimestamp(p.stat().st_mtime) < cutoff:
+                    p.unlink()
+            except Exception:
+                pass
         if removed:
             log.info("Cleanup: %d alte WAV(s) gelöscht", removed)
 

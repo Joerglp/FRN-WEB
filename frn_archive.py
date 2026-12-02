@@ -89,6 +89,12 @@ def init_db():
         # "lp_k" = Alternative); leer = kein Kontroll-Lauf oder gleicher Text.
         if "kontrolle" not in spalten:
             conn.execute("ALTER TABLE transmissions ADD COLUMN kontrolle TEXT NOT NULL DEFAULT ''")
+        # Entrauschte Fassung zum Anhoeren (2026-12-02): audio_file bleibt, was
+        # Whisper bekommen hat; audio_clean ist dieselbe Aufnahme nach arnndn auf
+        # der GPU-Box. Leer = nicht erzeugt (Schalter aus, Box nicht erreichbar,
+        # zusammengefuegte/zerlegte Eintraege).
+        if "audio_clean" not in spalten:
+            conn.execute("ALTER TABLE transmissions ADD COLUMN audio_clean TEXT NOT NULL DEFAULT ''")
     log.info("FRN Archive DB bereit: %s", DB_PATH)
 
 
@@ -169,6 +175,68 @@ def _unique_opus_path(dt: datetime, safe_room: str) -> tuple[str, str]:
             filename = f"{base}-{n}.opus"
 
 
+# ── Entrauschte Fassung (nur zum Anhoeren, Whisper bekommt sie nicht) ─────────
+
+_CONFIG_PFAD = Path(__file__).with_name("config.json")
+
+
+def _denoise_cfg() -> dict | None:
+    """config.json: voice.archive_denoise {enabled, url, timeout_s}; None = aus."""
+    try:
+        c = (json.loads(_CONFIG_PFAD.read_text(encoding="utf-8")).get("voice") or {}).get("archive_denoise") or {}
+    except Exception:
+        return None
+    if not c.get("enabled") or not (c.get("url") or "").strip():
+        return None
+    return c
+
+
+def _clean_erzeugen(wav_path: str, opus_name: str) -> str:
+    """Schickt die WAV an den Entrausch-Dienst der GPU-Box und legt die Antwort als
+    <name>-clean.opus ab. Gibt den Dateinamen zurueck, "" bei jedem Fehler.
+    Blockierend -- im Executor aufrufen."""
+    cfg = _denoise_cfg()
+    if not cfg:
+        return ""
+    import urllib.request
+    try:
+        # Rohfassung (vor Bandpass/Normalisierung) bevorzugen, sonst die aufbereitete WAV
+        roh = Path(wav_path).parent / "raw" / Path(wav_path).name
+        with open(roh if roh.exists() else wav_path, "rb") as f:
+            daten = f.read()
+        req = urllib.request.Request(cfg["url"].strip(), data=daten,
+                                     headers={"Content-Type": "audio/wav"}, method="POST")
+        with urllib.request.urlopen(req, timeout=float(cfg.get("timeout_s", 20))) as r:
+            wav = r.read()
+        if len(wav) < 200:
+            return ""
+        name = Path(opus_name).stem + "-clean.opus"
+        ziel = AUDIO_DIR / name
+        p = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "pipe:0",
+                            "-c:a", "libopus", "-b:a", "16k", "-vbr", "on",
+                            "-compression_level", "10", "-ar", "8000", "-ac", "1", str(ziel)],
+                           input=wav, capture_output=True, timeout=30)
+        if p.returncode != 0 or not ziel.exists() or ziel.stat().st_size == 0:
+            ziel.unlink(missing_ok=True)
+            return ""
+        return name
+    except Exception as e:
+        log.info("Entrauschte Fassung nicht erzeugt (%s): %s", Path(wav_path).name, e)
+        return ""
+
+
+async def _clean_nachliefern(entry_id: int, wav_path: str, opus_name: str) -> None:
+    """Hintergrund: Der Eintrag steht schon im Archiv, die entrauschte Fassung kommt nach."""
+    try:
+        name = await asyncio.get_running_loop().run_in_executor(
+            None, _clean_erzeugen, wav_path, opus_name)
+        if name:
+            with _get_conn() as conn:
+                conn.execute("UPDATE transmissions SET audio_clean=? WHERE id=?", (name, entry_id))
+    except Exception as e:
+        log.info("Entrauschte Fassung fuer #%s fehlgeschlagen: %s", entry_id, e)
+
+
 # ── Eintrag hinzufügen ────────────────────────────────────────────────────────
 
 async def add_entry(
@@ -227,6 +295,8 @@ async def add_entry(
             )
             entry_id = cur.lastrowid
         log.debug("Archiv-Eintrag #%d: [%s] %s → %s", entry_id, room, callsign, filename)
+        if filename and _denoise_cfg():
+            asyncio.create_task(_clean_nachliefern(entry_id, wav_path, filename))
         return entry_id
     except Exception as e:
         log.warning("DB-Fehler beim Archivieren: %s", e)
@@ -346,7 +416,7 @@ def query_entries(
     with _get_conn() as conn:
         rows = conn.execute(
             f"""SELECT id, timestamp, room, callsign, text, audio_file,
-                       duration_s, confidence, sprecher, kontrolle
+                       duration_s, confidence, sprecher, kontrolle, audio_clean
                 FROM transmissions
                 {where}
                 ORDER BY timestamp DESC
@@ -372,6 +442,7 @@ def query_entries(
             "audio_file": r["audio_file"],
             "duration_s": round(r["duration_s"], 1),
             "has_audio":  bool(r["audio_file"]),
+            "audio_clean": r["audio_clean"] or "",   # entrauschte Fassung (nur zum Hoeren)
             # 0 = Whisper hat geraten statt verstanden; die Oberflaeche
             # markiert solche Eintraege, statt sie zu verschweigen.
             "confidence": r["confidence"],
@@ -549,14 +620,15 @@ def add_comment(entry_id: int, text: str) -> int | None:
 def get_entry(entry_id: int) -> dict | None:
     with _get_conn() as conn:
         row = conn.execute(
-            "SELECT id, timestamp, room, callsign, text, audio_file, duration_s "
+            "SELECT id, timestamp, room, callsign, text, audio_file, duration_s, audio_clean "
             "FROM transmissions WHERE id = ?", (entry_id,)
         ).fetchone()
     if not row:
         return None
     return {"id": row["id"], "timestamp": row["timestamp"], "room": row["room"],
             "callsign": row["callsign"], "text": row["text"],
-            "audio_file": row["audio_file"], "duration_s": row["duration_s"]}
+            "audio_file": row["audio_file"], "duration_s": row["duration_s"],
+            "audio_clean": row["audio_clean"] or ""}
 
 
 def count_entries_between(room: str, ts_start: float, ts_end: float) -> int:
@@ -678,6 +750,9 @@ def delete_entry(entry_id: int) -> bool:
             # iOS-Cache (frn_tx_server._m4a_pfad) mit -- der Dateiname wird
             # wiederverwendet, sonst spielte ein neuer Eintrag den alten Ton
             (AUDIO_DIR.parent / "audio-m4a" / (Path(entry["audio_file"]).stem + ".m4a")).unlink(missing_ok=True)
+            if entry.get("audio_clean"):
+                (AUDIO_DIR / entry["audio_clean"]).unlink(missing_ok=True)
+                (AUDIO_DIR.parent / "audio-m4a" / (Path(entry["audio_clean"]).stem + ".m4a")).unlink(missing_ok=True)
         except OSError as e:
             log.warning("Audio-Datei nicht geloescht (%s): %s", entry["audio_file"], e)
     return True

@@ -38,6 +38,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+import tempfile
 import uuid
 import wave
 from pathlib import Path
@@ -9315,6 +9316,7 @@ class TXServer:
             wh = self.cfg.setdefault("whisper", {})
             vo = self.cfg.setdefault("voice", {})
             kl = vo.setdefault("archive_auto_kleben", {})
+            dn = vo.setdefault("archive_denoise", {})
             ui = self.cfg.setdefault("ui", {})
             w_in = body.get("whisper") if isinstance(body.get("whisper"), dict) else {}
             for k, lim in (("remote_url", 300), ("initial_prompt", 1500), ("hotwords", 1500)):
@@ -9329,6 +9331,11 @@ class TXServer:
                         kl[k] = max(lo, min(hi, float(k_in[k])))
                     except (TypeError, ValueError):
                         pass
+            d_in = body.get("archive_denoise") if isinstance(body.get("archive_denoise"), dict) else {}
+            if "enabled" in d_in:
+                dn["enabled"] = bool(d_in["enabled"])
+            if isinstance(d_in.get("url"), str):
+                dn["url"] = d_in["url"].strip()[:300]
             u_in = body.get("ui") if isinstance(body.get("ui"), dict) else {}
             for k in ("title", "subtitle"):
                 if isinstance(u_in.get(k), str) and u_in[k].strip():
@@ -9337,6 +9344,7 @@ class TXServer:
                 def _schreiben(disk):
                     disk.setdefault("whisper", {}).update(wh)
                     disk.setdefault("voice", {}).setdefault("archive_auto_kleben", {}).update(kl)
+                    disk["voice"].setdefault("archive_denoise", {}).update(dn)
                     disk.setdefault("ui", {}).update(ui)
                 self._cfg_auf_platte(_schreiben)
             except Exception as e:
@@ -9345,6 +9353,7 @@ class TXServer:
             log.info("Einstellungen (Whisper/Archiv-Kleben/UI) gespeichert")
         wh = self.cfg.get("whisper") or {}
         kl = (self.cfg.get("voice") or {}).get("archive_auto_kleben") or {}
+        dn = (self.cfg.get("voice") or {}).get("archive_denoise") or {}
         ui = self.cfg.get("ui") or {}
         tc = getattr(self, "_transcription_cfg", None) or {}
         return web.json_response({
@@ -9356,6 +9365,8 @@ class TXServer:
             "archive_auto_kleben": {"enabled": kl.get("enabled", True),
                                     "max_gap_s": kl.get("max_gap_s", 2.0),
                                     "max_total_s": kl.get("max_total_s", 90.0)},
+            "archive_denoise": {"enabled": bool(dn.get("enabled", False)),
+                                "url": dn.get("url", "http://192.0.0.17:9007/denoise")},
             "ui": {"title": ui.get("title", "FRN Webstreams"),
                    "subtitle": ui.get("subtitle", "Free Radio Network")},
         })
@@ -11309,6 +11320,59 @@ class TXServer:
             return web.json_response({"error": "kein Kontroll-Text vorhanden"}, status=404)
         log.info("Archiv #%d: Kontroll-Text übernommen", entry_id)
         return web.json_response({"ok": True, "text": text})
+
+    async def handle_admin_archive_whispertest(self, request):
+        """POST /api/admin/archive/{id}/whispertest -- schickt die Aufnahme (und, falls
+        vorhanden, die entrauschte Fassung) durch Whisper und liefert die Texte
+        nebeneinander. Aendert nichts im Archiv (02.12.)."""
+        _, err = await self._require_admin(request)
+        if err:
+            return err
+        if not _ARCHIVE_AVAILABLE:
+            return web.json_response({"error": "archive not available"}, status=503)
+        try:
+            entry_id = int(request.match_info.get("id", ""))
+        except ValueError:
+            return web.json_response({"error": "ungültige id"}, status=400)
+        entry = await asyncio.get_running_loop().run_in_executor(None, _archive.get_entry, entry_id)
+        if not entry or not entry.get("audio_file"):
+            return web.json_response({"error": "kein Audio"}, status=404)
+        w = self.cfg.get("whisper", {}) or {}
+        url = (w.get("remote_url") or "").strip()
+        if not url:
+            return web.json_response({"error": "kein Whisper-Server eingestellt"}, status=503)
+        felder = {"language": w.get("language") or "de"}
+        if w.get("initial_prompt"):
+            felder["initial_prompt"] = w["initial_prompt"]
+        if w.get("hotwords"):
+            felder["hotwords"] = w["hotwords"] if isinstance(w["hotwords"], str) else ",".join(w["hotwords"])
+        fassungen = [("Whisper-Fassung", entry["audio_file"])]
+        if entry.get("audio_clean"):
+            fassungen.append(("Entrauscht", entry["audio_clean"]))
+        out = []
+        for name, datei in fassungen:
+            tmp = Path(tempfile.gettempdir()) / f"wt-{uuid.uuid4().hex[:8]}.wav"
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(_archive.AUDIO_DIR / datei),
+                    "-ac", "1", "-ar", "16000", str(tmp),
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                await asyncio.wait_for(proc.wait(), timeout=30.0)
+                fd = aiohttp.FormData()
+                for k, v in felder.items():
+                    fd.add_field(k, str(v))
+                fd.add_field("file", tmp.read_bytes(), filename="a.wav", content_type="audio/wav")
+                t0 = time.time()
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as sess:
+                    async with sess.post(url, data=fd) as resp:
+                        j = await resp.json(content_type=None)
+                out.append({"name": name, "text": (j.get("text") or "").strip(),
+                            "logprob": j.get("avg_logprob"), "s": round(time.time() - t0, 1)})
+            except Exception as e:
+                out.append({"name": name, "text": "", "fehler": str(e)[:120]})
+            finally:
+                tmp.unlink(missing_ok=True)
+        return web.json_response({"ok": True, "fassungen": out})
 
     async def handle_admin_archive_kontrolle_ok(self, request):
         """POST /api/admin/archive/{id}/kontrolle-ok -- der jetzige Haupttext stimmt
@@ -13952,6 +14016,8 @@ class TXServer:
                 ("Archiv: Kleben", "AN" if ((voice.get("archive_auto_kleben") or {}).get("enabled", True))
                                    else "AUS",
                                    bool((voice.get("archive_auto_kleben") or {}).get("enabled", True))),
+                ("Archiv: Entrauschen", "AN" if (voice.get("archive_denoise") or {}).get("enabled") else "AUS",
+                                   bool((voice.get("archive_denoise") or {}).get("enabled"))),
                 ("Sprecher-Erkennung", "AN" if (voice.get("speaker_id") or {}).get("enabled") else "AUS",
                                    bool((voice.get("speaker_id") or {}).get("enabled"))),
              ]},
@@ -15107,6 +15173,7 @@ class TXServer:
         app.router.add_post("/api/admin/archive/{id}/callsign", self.handle_admin_archive_callsign)
         app.router.add_post("/api/admin/archive/{id}/kontrolle", self.handle_admin_archive_kontrolle)
         app.router.add_post("/api/admin/archive/{id}/kontrolle-ok", self.handle_admin_archive_kontrolle_ok)
+        app.router.add_post("/api/admin/archive/{id}/whispertest", self.handle_admin_archive_whispertest)
         app.router.add_get ("/api/admin/archive/{id}/split-suggest", self.handle_admin_archive_split_suggest)
         app.router.add_post("/api/admin/archive/{id}/split", self.handle_admin_archive_split)
         app.router.add_post("/api/admin/archive/{id}/merge", self.handle_admin_archive_merge)

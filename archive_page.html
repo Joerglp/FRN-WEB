@@ -747,6 +747,21 @@ function archivAudioUrl(datei) {
   return "/api/archive/audio/" + encodeURIComponent(datei) + (OGG_SPIELBAR ? "" : "?fmt=m4a");
 }
 
+// Entrauschte Fassung (nur zum Anhoeren): audio_file ist, was Whisper bekommen hat.
+// Der Knopf zeigt jeweils die andere Fassung an und behaelt Position und Wiedergabe.
+function fassungWechseln(btn) {
+  const a = btn.parentElement.querySelector("audio");
+  if (!a) return;
+  const t = a.currentTime, spielt = !a.paused;
+  const zuOrig = btn.dataset.modus !== "orig";
+  btn.dataset.modus = zuOrig ? "orig" : "clean";
+  btn.textContent = zuOrig ? "Entrauscht" : "Whisper-Fassung";
+  btn.title = zuOrig ? "Hört gerade, was Whisper bekommen hat" : "Hört gerade die entrauschte Fassung";
+  a.src = archivAudioUrl(zuOrig ? btn.dataset.orig : btn.dataset.clean);
+  a.addEventListener("loadedmetadata", () => { try { a.currentTime = t; } catch (e) {} if (spielt) a.play().catch(() => {}); }, { once: true });
+  a.load();
+}
+
 function renderMsg(e, mergeWithId) {
   const color = csColor(e.callsign || '?');
   const rc    = roomColor(e.room || '');
@@ -759,7 +774,13 @@ function renderMsg(e, mergeWithId) {
 
   const timeOnly = e.time.slice(11, 19);
   const audioTag = e.has_audio
-    ? `<audio controls preload="none" src="${archivAudioUrl(e.audio_file)}"></audio>`
+    ? (e.audio_clean
+        ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><audio controls preload="none" src="${archivAudioUrl(e.audio_clean)}"></audio>`
+          + `<button type="button" class="fassung-btn" data-modus="clean" data-clean="${esc(e.audio_clean)}" data-orig="${esc(e.audio_file)}" onclick="fassungWechseln(this)" title="Hört gerade die entrauschte Fassung" style="font:inherit;font-size:11px;padding:3px 8px;background:transparent;color:var(--text-dim);border:1px solid var(--border);border-radius:3px;cursor:pointer">Whisper-Fassung</button></div>`
+        : `<audio controls preload="none" src="${archivAudioUrl(e.audio_file)}"></audio>`)
+    : '';
+  const wtBtn = (e.has_audio && isAdmin)
+    ? `<div style="margin-top:4px"><button type="button" onclick="whisperTest(${e.id}, this)" title="Schickt die Aufnahme${e.audio_clean ? ' und die entrauschte Fassung' : ''} durch Whisper und zeigt die Texte (ändert nichts im Archiv)" style="font:inherit;font-size:11px;padding:3px 8px;background:transparent;color:var(--text-dim);border:1px solid var(--border);border-radius:3px;cursor:pointer">Mit Whisper testen</button><div class="whispertest-out" style="font-size:12px;color:var(--text-dim);margin-top:4px;display:flex;flex-direction:column;gap:2px"></div></div>`
     : '';
   const dur = e.duration_s > 0 ? `<span class="msg-duration">⏱ ${e.duration_s}s</span>` : '';
 
@@ -831,7 +852,7 @@ function renderMsg(e, mergeWithId) {
     <div class="msg-text" data-entry="${e.id}"${unbrauchbar ? ' style="opacity:.55;font-style:italic"' : ''}>${
       esc(e.text) || (unbrauchbar ? "— nicht verstanden, nur Aufnahme —" : "")}</div>
     ${kontrolle}
-    ${(audioTag || dur) ? `<div class="msg-footer">${audioTag}${dur}</div>` : ''}
+    ${(audioTag || dur) ? `<div class="msg-footer">${audioTag}${dur}</div>` : ''}${wtBtn}
     <div style="margin-top:6px">
       <button onclick="toggleComments(${e.id})" style="
         background:transparent;border:1px solid var(--border);color:var(--text-dim);
@@ -902,6 +923,24 @@ function kontrollZeile(e) {
       title="Der Haupttext oben stimmt (wird für die Auswertung des Kontroll-Laufs gezählt)">&#10003; Haupttext stimmt</button>`) : '';
   return `<div class="msg-kontrolle" data-entry="${e.id}" style="font-size:12px;color:var(--text-dim);margin-top:3px"
        title="${esc(tip)}">${k.getauscht ? '1. Lauf' : 'Kontrolle'}: <span class="k-text">${esc(k.text)}</span>${knopf}</div>`;
+}
+
+async function whisperTest(entryId, btn) {
+  const aus = btn.parentElement.querySelector(".whispertest-out");
+  btn.disabled = true; const alt = btn.textContent; btn.textContent = "läuft …";
+  aus.textContent = "";
+  try {
+    const r = await adminFetch(`/api/admin/archive/${entryId}/whispertest`, { method: "POST" });
+    const d = await r.json();
+    if (d.error) { aus.textContent = "Fehler: " + d.error; }
+    else for (const f of d.fassungen) {
+      const z = document.createElement("div");
+      z.textContent = `${f.name}: ` + (f.fehler ? "Fehler (" + f.fehler + ")" : (f.text || "(nichts erkannt)") +
+        (f.logprob != null ? `  [Sicherheit ${Number(f.logprob).toFixed(2)}, ${f.s} s]` : ""));
+      aus.appendChild(z);
+    }
+  } catch (e) { aus.textContent = "Fehler: " + e; }
+  btn.disabled = false; btn.textContent = alt;
 }
 
 async function kontrolleOk(entryId, btn) {
