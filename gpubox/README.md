@@ -145,3 +145,26 @@ dem Pi in `config.json` unter `voice.voice_server_token`; beide muessen gleich
 sein. Ohne `VOICE_TOKEN` nimmt der Dienst Uploads wie frueher ohne Schluessel.
 Beim Aufraeumen von Testinstanzen `pkill` NIE mit einem Muster, das im
 eigenen ssh-Befehl vorkommt (trifft die eigene Shell).
+
+## Stand Dezember 2026: alle Dienste auf der Box
+
+Die Box (Windows mit WSL, Host `PC-KI`) bedient den Pi. SSH-Zugang: `ssh administrator@<GPU-Box>` (Stand 02.12. Port 22; Zugangsdaten nicht im Repo). Die Pi-Seite
+ruft die Dienste über die Adressen in `config.json` auf (siehe `docs/EINSTELLUNGEN.md`).
+
+| Port | Dienst | Start | Datei / Modell |
+|---|---|---|---|
+| 9001 | Whisper (Turbo-German, CT2, CUDA) | systemd `whisper-api` | `~/whisper_server.py`, Modell `~/models/whisper-turbo-german-ct2` (auch `whisper-large-v3-german-ct2` liegt noch dort) |
+| 9002 | XTTS (Stimmklon Robert/Susi/Jörg) | systemd `voice-api` | `~/voice/voice_server.py`, Referenzstimmen `~/voice/ref/` |
+| 9003 | Piper (Ausweichstimme, Emotionen) | systemd `piper-api` | `~/piper_server.py`, Modelle `~/piper_models/` |
+| 9005 | ECAPA Sprecher-Erkennung | Cron-Watchdog `ecapa_watchdog.sh` (alle 5 min und `@reboot`) | `~/ecapa_server.py` |
+| 9007 | Rauschfilter (nur Archiv-Anhörfassung) | Cron `@reboot` (60 s verzögert) | `~/denoise_server.py` (Kopie hier: `denoise_server.py`), Modell `~/models/rnn_std.rnnn` |
+| 11439 | Sprachmodell gemma4 (Ollama-kompatibler Adapter → llama-server 11438) | systemd `llama-buv`, Wächter `a2000-priority-guard` | Vorladen per Cron `gemma_preload.sh` |
+| 8080 | Open WebUI | systemd `ollama_webui` | – |
+
+**Rauschfilter (`denoise_server.py`):** `POST /denoise` mit WAV im Body liefert eine entrauschte WAV (8 kHz mono); `GET /health` antwortet `ok`.
+Er ruft `ffmpeg` mit `aresample=48000,arnndn=m=<Modell>,loudnorm=I=-18:TP=-2:LRA=11,aresample=8000` auf. Wichtig: `arnndn` rechnet nur mit 48 kHz
+(sonst kommt fast Stille heraus), und nach dem Filter muss lauter gestellt werden. Das Modell `rnn_std.rnnn` (ca. 300 KB) stammt aus dem Projekt
+*rnnoise-models* (Datei „std“) und liegt nicht im Repo. Start von Hand: `python3 ~/denoise_server.py 9007`. **Nur für das Anhören:** für Whisper verschlechtert das Entrauschen
+das Ergebnis (gemessen 02.12.2026), Whisper bekommt die aufbereitete WAV ohne Entrauschen.
+
+Whisper-Dienst: Hotwords und `initial_prompt` kommen vom Pi; die GPU wird tagsüber/nachts per Timer mit `switch_whisper_gpu.sh` zwischen T1000 und A2000 umgeschaltet.

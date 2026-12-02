@@ -2,7 +2,7 @@
 
 Kurzkarte: **was läuft wo, wie kommt ein Funkspruch zur Antwort, wo schaue ich bei welchem Problem nach.**
 Funktionsnamen sind die verlässliche Anker, Zeilennummern (Stand 02.12.2026) driften – mit `grep -n "def name"` neu finden.
-Einstellungen und ihre Orte: [`EINSTELLUNGEN.md`](EINSTELLUNGEN.md) (automatisch erzeugt).
+Einstellungen und ihre Orte: [`EINSTELLUNGEN.md`](EINSTELLUNGEN.md) · HTTP-Routen: [`API.md`](API.md) · Betrieb, Logs, Sicherung: [`BETRIEB.md`](BETRIEB.md) · GPU-Box: [`../gpubox/README.md`](../gpubox/README.md) (alles automatisch erzeugt bzw. gepflegt).
 
 ## 1. Prozesse und Rechner
 
@@ -27,15 +27,15 @@ GPU-Box-Dienste: Arbeitskopien in `gpubox/`, die Box selbst ist die Produktion.
 
 ```
 FRN-Raum ──► frn_stream.py  FRNClient/RoomRecorder   (Audio, Sprecherwechsel, Pausen)
-              _save()  → Rohaufnahme recordings/raw/<name>.wav
-                       → _clean_audio() (Bandpass 300–3400, Normalisieren) → recordings/<name>.wav
+              _save()  → Rohaufnahme /opt/FRN/recordings/raw/<name>.wav
+                       → _clean_audio() (Bandpass 300–3400, Normalisieren) → /opt/FRN/recordings/<name>.wav
                  │
                  ▼
 frn_transcription.py  TranscriptionPipeline.process_wav
               _transcribe_remote → Whisper (GPU-Box 9001), Hotwords + initial_prompt
               Verlässlichkeit (avg_logprob/no_speech), Halluzinations-Filter
                  │
-                 ├──► frn_archive.py  add_entry   → SQLite-Archiv, Opus-Datei (audio_file)
+                 ├──► frn_archive.py  add_entry   → SQLite-Archiv /opt/FRN/archive/frn_archive.db, Opus-Datei (audio_file)
                  │        └─ Hintergrund: _clean_erzeugen → entrauschte Hörfassung (audio_clean, GPU-Box 9007)
                  ▼
 frn_tx_server.py  on_transcript → _on_transcript_kern

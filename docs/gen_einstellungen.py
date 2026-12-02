@@ -28,7 +28,9 @@ def dict_aus_klasse(name):
                 c = []
                 i = zeile - 1
                 while i >= 0 and LINES[i].strip().startswith("#"):
-                    c.insert(0, LINES[i].strip().lstrip("# ").strip()); i -= 1
+                    t = LINES[i].strip().lstrip("# ").strip()
+                    if not t.startswith("──"): c.insert(0, t)   # Abschnittstrenner nicht mitnehmen
+                    i -= 1
                 m = re.search(r"#\s*(.+)$", LINES[zeile]) if "#" in LINES[zeile] else None
                 if m: c.append(m.group(1).strip())
                 kom[k.value] = " ".join(c)
@@ -43,7 +45,7 @@ for g in re.finditer(r'label:\s*"([^"]+)",\s*tabs:\s*\[(.*?)\]\},?\n', m.group(1
     for t in re.finditer(r'\["(\w+)",\s*"([^"]+)"\]', g.group(2)):
         reiter_name[t.group(1)] = t.group(2); gruppe_von[t.group(1)] = g.group(1)
 tab_start = [(i, mm.group(1)) for i, l in enumerate(HLINES)
-             if (mm := re.search(r'id="admin-tab-(\w+)" class="admin-tab-content"', l))]
+             if (mm := re.search(r'id="admin-tab-(\w+)" class="admin-tab-content[^"]*"', l))]
 def reiter_zu_zeile(i):
     r = None
     for z, n in tab_start:
@@ -59,12 +61,16 @@ def label_zu_id(i):
         if mm and mm.group(1).strip():
             return re.sub(r"\s+", " ", mm.group(1)).strip(" :")
     return ""
-key_zu_id = {}
+import collections
+key_zu_id = collections.defaultdict(list)
 for mm in re.finditer(r'(\w+):\s*(?:\(?parseFloat\(\s*)?(?:\(?\s*)?(?:document\.getElementById\(|numOderStandard\()\s*"([\w-]+)"', HTML):
-    key_zu_id.setdefault(mm.group(1), mm.group(2))
-def admin_ort(key):
-    fid = key_zu_id.get(key)
+    key_zu_id[mm.group(1)].append(mm.group(2))
+def admin_ort(key, praefix="bot-"):
+    # Feld-IDs der Robert-Seite beginnen mit "bot-", die der Namens-Antwort mit "ar-";
+    # ohne Praefix wuerden gleichnamige Schluessel ("enabled", "persona") falsch landen.
+    fid = next((i for i in key_zu_id.get(key, []) if i.startswith(praefix)), None)
     if not fid or fid not in id_zeile: return ""
+    if reiter_zu_zeile(id_zeile[fid]) is None: return ""
     z = id_zeile[fid]; r = reiter_zu_zeile(z)
     lab = label_zu_id(z)
     return f"{gruppe_von.get(r,'?')} › {reiter_name.get(r,r)}" + (f" › „{lab}“" if lab else "")
@@ -76,6 +82,39 @@ SP, SP_K = dict_aus_klasse("_SPIEL_DEFAULTS")
 GR, _ = dict_aus_klasse("_GRENZEN")
 cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 voice = cfg.get("voice", {})
+
+# Von Hand gepflegt: Schluessel ohne Standard im Code. Pfad -> Bedeutung.
+NOTIZ = {
+ "voice.bot.ignorieren": "Namen/Wörter, die NICHT als Namensruf zählen (Admin › Robert › KI-Funker).",
+ "voice.bot.raeume": "Abweichungen je Raum, siehe Rangfolge oben (`_RAUM_*`).",
+ "voice.bot.prompt_zusatz": "Zusatztext je Sprachmodell-Dienst, wird an den gemeinsamen Prompt gehängt (`_prompt_zusatz`).",
+ "voice.bot.ausweich_provider": "Erste Ausweichstufe, wenn das Hauptmodell ausfällt oder länger als `ausweich_nach_s` braucht.",
+ "voice.bot.ausweich2_provider": "Zweite Ausweichstufe (`ollama_cloud` oder `gemini`).",
+ "voice.bot.ausweich_nach_s": "Nach so vielen Sekunden Wartezeit auf das Hauptmodell parallel die Ausweichstufe fragen. 0 = nur bei Fehler.",
+ "voice.bot.anthropic_model": "Claude-Modell für den Funk.",
+ "voice.bot.anthropic_stream": "Antwort als Strom abrufen, damit der erste Satz früh gesendet werden kann (`_Vorstart`).",
+ "voice.bot.anthropic_budget_eur_monat": "Monatsgrenze in Euro; darüber wird auf die Ausweichstufen umgeschaltet (0 = keine Grenze).",
+ "voice.bot.mistral_model": "Mistral-Modell der Ausweichstufe.",
+ "voice.bot.mistral_reasoning_effort": "`low`, `medium` oder `high` (Denktiefe bei Mistral).",
+ "voice.bot.ollama_cloud_model": "Modell bei Ollama Cloud (Ausweichstufe).",
+ "voice.bot.fussball_panel_url": "Adresse des Fußball-Panels (Ergebnisse für das Tagesprogramm).",
+ "voice.bot.tagesprogramm_pro_antwort": "UNGENUTZT: kein Code liest diesen Schlüssel. Kann gelöscht werden.",
+ "voice.archive_auto_kleben": "Archiv klebt aufeinanderfolgende Sprüche desselben Rufzeichens zusammen: `max_gap_s` = größte Lücke, `max_total_s` = größte Gesamtlänge.",
+ "voice.aussprache": "Wörterbuch Schreibweise → Aussprache für die Sprachausgabe (`_auto_send_voice`).",
+ "voice.tts_pegel_db": "Pegelkorrektur der Sprachausgabe in dB je Sprecher.",
+ "voice.tts_ausweich": "Ausweichstimme (`mistral`), wenn die eigene TTS nicht antwortet.",
+ "voice.xtts_speaker": "Fester XTTS-Sprecher; Robert/Susi haben je einen eigenen (Admin › Robert › KI-Funker).",
+ "voice.archive_denoise": "Entrauschte Hörfassung im Archiv (nur zum Anhören, nicht für Whisper): `enabled`, `url` (GPU-Box, Port 9007).",
+ "voice.speaker_id": "Sprecher-Erkennung: `threshold` (+ `short_threshold_2s/4s` für kurze Sprüche), `min_margin` = Mindestabstand zum Zweitbesten, `server_url` = ECAPA-Dienst.",
+ "whisper.remote_url": "Whisper-Dienst auf der GPU-Box. Leer = lokal auf dem Pi (langsam).",
+ "whisper.initial_prompt": "Text, der Whisper vorangestellt wird (Namen, Orte).",
+ "whisper.hotwords": "Rufnamen/Begriffe, die Whisper bevorzugen soll.",
+ "whisper.ausweich": "`mistral` = Ersatz-Erkennung, wenn die Box nicht antwortet.",
+}
+SEKTION_ORT = {"whisper": "Admin › Funk & Audio › Transkription & Archiv", "crosslink": "Admin › Zugang › Crosslink",
+               "voice.speaker_id": "Admin › Funk & Audio › Sprecher-Erkennung",
+               "voice.spielwiese": "Admin › Robert › Spielwiese", "tx_server": "Admin › Zugang › FRN-Server",
+               "frn": "Admin › Zugang › FRN-Server"}
 
 def kurz(v, n=60):
     if isinstance(v, str): v = v.replace("\n", " ")
@@ -98,19 +137,21 @@ def tabelle(titel, defaults, kom, bereich, aktuell, ohne=()):
             ab = "abweichend" if aktuell[k] != dv else "= Standard"
             if GEHEIM.search(k): ab = "gesetzt"
         else: ab = "—"
-        out.append(f"| `{k}` | {md(zeigen(k, dv))} | {gt} | {md(admin_ort(k))} | {ab} | {md(kom.get(k,''))} |")
+        out.append(f"| `{k}` | {md(zeigen(k, dv))} | {gt} | {md(admin_ort(k, {'bot':'bot-','auto_reply':'ar-'}.get(bereich,'-')) if bereich != 'spielwiese' else 'Robert › Spielwiese')} | {ab} | {md(kom.get(k,''))} |")
     return "\n".join(out) + "\n"
 
-def schluessel_liste(titel, d, mit_admin=False):
+def schluessel_liste(titel, d, mit_admin=False, pfad=""):
     # Admin-Ort nur dort, wo der Schluesselname eindeutig ist (voice.bot);
     # gleiche Namen in anderen Abschnitten (remote_url) wuerden falsch zugeordnet.
-    out = [f"### {titel}", "", "| Schlüssel | Typ / Wert |" + (" Admin-Ort |" if mit_admin else ""), "|---|---|" + ("---|" if mit_admin else "")]
+    out = [f"### {titel}", ""]
+    if pfad in SEKTION_ORT: out += [f"Admin-Reiter: {SEKTION_ORT[pfad]}", ""]
+    out += ["| Schlüssel | Typ / Wert |" + (" Admin-Ort |" if mit_admin else "") + " Bedeutung |", "|---|---|" + ("---|" if mit_admin else "") + "---|"]
     for k, v in d.items():
         if k.startswith("_"): continue
         if isinstance(v, dict): t = f"Gruppe, {len(v)} Einträge"
         elif isinstance(v, list): t = f"Liste, {len(v)} Einträge"
         else: t = md(zeigen(k, v, True))
-        out.append(f"| `{k}` | {t} |" + (f" {md(admin_ort(k))} |" if mit_admin else ""))
+        out.append(f"| `{k}` | {t} |" + (f" {md(admin_ort(k))} |" if mit_admin else "") + f" {md(NOTIZ.get(pfad + '.' + k if pfad else k, ''))} |")
     return "\n".join(out) + "\n"
 
 kopf = f"""# Einstellungen – wo steht was, wo wird es geregelt
@@ -152,12 +193,14 @@ teile = [kopf, "## 4. Tabellen\n",
     tabelle("`voice.spielwiese` – Robert & Susi unter sich", SP, SP_K, "spielwiese", voice.get("spielwiese", {}))]
 bot_extra = {k: v for k, v in voice.get("bot", {}).items() if k not in BOT}
 if bot_extra:
-    teile.append(schluessel_liste("`voice.bot` – weitere Schlüssel (ohne Standard im Code, Lesestelle: `self.bot.get(...)`)", bot_extra))
+    teile.append(schluessel_liste("`voice.bot` – weitere Schlüssel (ohne Standard im Code, Lesestelle: `self.bot.get(...)`)", bot_extra, True, "voice.bot"))
 teile.append("## 5. Übrige Bereiche von `config.json`\n")
 for sek in ("tx_server", "frn", "icecast", "auth", "whisper", "ui", "crosslink"):
-    if isinstance(cfg.get(sek), dict): teile.append(schluessel_liste(f"`{sek}`", cfg[sek]))
+    if isinstance(cfg.get(sek), dict): teile.append(schluessel_liste(f"`{sek}`", cfg[sek], False, sek))
 rest = {k: v for k, v in voice.items() if k not in ("bot", "auto_reply", "spielwiese")}
-teile.append(schluessel_liste("`voice` (ohne bot / auto_reply / spielwiese)", rest))
+teile.append(schluessel_liste("`voice` (ohne bot / auto_reply / spielwiese)", rest, False, "voice"))
+for sub in ("speaker_id",):
+    if isinstance(voice.get(sub), dict): teile.append(schluessel_liste(f"`voice.{sub}`", voice[sub], False, f"voice.{sub}"))
 ini = configparser.ConfigParser(interpolation=None); ini.read(ROOT / "config.ini", encoding="utf-8")
 teile.append("## 6. `config.ini`\n")
 for s in ini.sections():

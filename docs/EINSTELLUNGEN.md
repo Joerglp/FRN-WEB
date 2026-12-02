@@ -37,7 +37,7 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `auswe
 
 | Schlüssel | Standard | Grenzen | Admin-Ort | in config.json | Bedeutung |
 |---|---|---|---|---|---|
-| `enabled` | false |  | ? › None | abweichend |  |
+| `enabled` | false |  | Robert › KI-Funker | abweichend |  |
 | `only_when_addressed` | false |  | Robert › KI-Funker | abweichend | Zweiter Schalter neben "enabled": antwortet dann NUR, wenn sein Name faellt -- nicht im laufenden Gespraech, nicht auf allgemeine Anrufe, nicht nach langer Funkstille (User-Wunsch 2026-09-16). |
 | `follow_up_window_s` | 120 | 0 … 3600 | Robert › KI-Funker › „Anschlussfragen (Sek.)“ | = Standard | Anschlussfragen bei "nur auf Ansprache" (2026-09-24): nachdem Robert geantwortet hat, zaehlt sein Name fuer diese Zeit als gefallen -- man kann ihm also antworten, ohne ihn jedes Mal neu zu rufen. 0 = aus (dann muss der Name wirklich in jedem Spruch stehen). |
 | `follow_up_max` | 3 | 0 … 50 | Robert › KI-Funker › „Max. Anschluss-Antworten“ | = Standard |  |
@@ -48,20 +48,20 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `auswe
 | `begruessung_min_sprueche` | 6 | 1 … 200 | Robert › KI-Funker | = Standard | erst wenn das Gespraech laeuft |
 | `begruessung_warte_min` | 3 | 0 … 180 | Robert › KI-Funker | = Standard | danach zufaellig 3..10 Minuten |
 | `begruessung_warte_max` | 10 | 0 … 180 | Robert › KI-Funker | = Standard |  |
-| `tagesprogramm_enabled` | true |  | Robert › KI-Funker | = Standard | Tagesprogramm (2026-09-30): einmal taeglich frisch aus echten Quellen (Wetter, Nachrichten, Fussball, Lippstadt), Robert darf daraus von sich aus ein Thema einbringen -- damit er nicht immer dasselbe erzaehlt. |
-| `tagesprogramm_zeit` | 05:30 |  | Robert › KI-Funker › „Neu bauen um“ | = Standard |  |
-| `tagesprogramm_zeit_abend` | 20:15 |  | Robert › KI-Funker › „Abends aktualisieren um“ | = Standard | leer = nur morgens |
+| `tagesprogramm_enabled` | true |  |  | = Standard | Tagesprogramm (2026-09-30): einmal taeglich frisch aus echten Quellen (Wetter, Nachrichten, Fussball, Lippstadt), Robert darf daraus von sich aus ein Thema einbringen -- damit er nicht immer dasselbe erzaehlt. |
+| `tagesprogramm_zeit` | 05:30 |  |  | = Standard |  |
+| `tagesprogramm_zeit_abend` | 20:15 |  |  | = Standard | leer = nur morgens |
 | `tagesprogramm_themen` | ["wetter", "nachrichten", "lippstadt"] |  |  | abweichend |  |
-| `rueckblick_enabled` | true |  | Robert › KI-Funker | = Standard |  |
-| `rueckblick_zeit` | 03:00 |  | Robert › KI-Funker › „Bauen um“ | = Standard |  |
-| `rueckblick_tage` | 30 |  | Robert › KI-Funker › „Aufbewahren“ | = Standard |  |
-| `nachrichten_enabled` | true |  | Robert › KI-Funker | = Standard |  |
-| `nachrichten_tage` | 7 |  | Robert › KI-Funker › „Verfällt nach“ | = Standard | so viele Themen je Anfrage im Hinweis |
+| `rueckblick_enabled` | true |  |  | = Standard |  |
+| `rueckblick_zeit` | 03:00 |  |  | = Standard |  |
+| `rueckblick_tage` | 30 |  |  | = Standard |  |
+| `nachrichten_enabled` | true |  |  | = Standard |  |
+| `nachrichten_tage` | 7 |  |  | = Standard | so viele Themen je Anfrage im Hinweis |
 | `name` | Robert |  | Robert › KI-Funker › „Name“ | = Standard |  |
 | `trigger` | ["robert", "roboter", "funk-roboter"] |  | Robert › KI-Funker › „Zusätzliche Trigger-Wörter“ | abweichend |  |
 | `speaker` | damien_black |  | Robert › KI-Funker › „Feste Stimmung“ | abweichend |  |
-| `persona` | Du bist Robert, ein freundlicher Funk-Roboter mit künstliche… |  | ? › None › „Meine Persona — wer antwortet?“ | abweichend |  |
-| `cooldown_s` | 20 | 0 … 3600 | Robert › Namens-Antwort › „Cooldown (Sek.)“ | abweichend |  |
+| `persona` | Du bist Robert, ein freundlicher Funk-Roboter mit künstliche… |  | Robert › KI-Funker › „Persona (wer ist der Bot?)“ | abweichend |  |
+| `cooldown_s` | 20 | 0 … 3600 | Robert › KI-Funker › „Cooldown (Sek.)“ | abweichend |  |
 | `conversation_window_s` | 180 | 0 … 3600 | Robert › KI-Funker › „Gesprächsfenster (Sek.)“ | abweichend |  |
 | `history_len` | 30 | 0 … 200 | Robert › KI-Funker › „Verlaufslänge“ | = Standard |  |
 | `max_transcript_age_s` | 120 | 0 … 3600 | Robert › KI-Funker › „Rückstau-Bremse (Sek.)“ | = Standard | Durchsagen, die aelter sind, werden nicht mehr beantwortet (gegen Antworten auf laengst Vergangenes bei Whisper-Rueckstau). |
@@ -82,8 +82,8 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `auswe
 | `provider` | ollama |  | Robert › KI-Funker › „KI-Anbieter“ | abweichend | Anbieter des Sprachmodells: "ollama" (lokal/eigener Server) oder "gemini" (Google-Cloud, schneller). Bei gemini gelten gemini_*. |
 | `gemini_api_key` |  |  | Robert › KI-Funker › „Gemini API-Key“ | gesetzt |  |
 | `gemini_model` | gemini-flash-lite-latest |  | Robert › KI-Funker › „Gemini-Modell“ | = Standard |  |
-| `ollama_url` |  |  | Robert › Namens-Antwort › „Ollama-Server“ | abweichend |  |
-| `ollama_model` | qwen3:14b |  | Robert › Namens-Antwort › „KI-Modell“ | abweichend |  |
+| `ollama_url` |  |  | Robert › KI-Funker › „Ollama-Server (URL)“ | abweichend |  |
+| `ollama_model` | qwen3:14b |  | Robert › KI-Funker › „Ollama-Modell“ | abweichend |  |
 | `ollama_keep_alive` | 0 |  |  | abweichend | 0 = Modell nach jeder Antwort entladen (geteilte GPU), "2h" o.Ä. = im RAM halten (eigener CPU-Server, spart den ~1 min Erst-Load) |
 | `ollama_token` |  |  | Robert › KI-Funker › „Zugangs-Token (falls Server passwortgeschützt)“ | gesetzt | Optionaler Zugangs-Token, wenn der Ollama-Server hinter einem Passwort-Proxy steht (Basic-Auth, Benutzer "frn"). Leer = ohne. |
 | `rooms` | [] |  | Robert › KI-Funker › „Nur diese Räume“ | abweichend |  |
@@ -94,149 +94,170 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `auswe
 
 | Schlüssel | Standard | Grenzen | Admin-Ort | in config.json | Bedeutung |
 |---|---|---|---|---|---|
-| `enabled` | false |  | ? › None | abweichend |  |
-| `auto_send` | false |  | ? › None | = Standard |  |
-| `names` | ["jörg"] |  | ? › None › „Meine Trigger-Wörter (Komma-getrennt)“ | abweichend |  |
+| `enabled` | false |  | Robert › Namens-Antwort | abweichend |  |
+| `auto_send` | false |  | Robert › Namens-Antwort | = Standard |  |
+| `names` | ["jörg"] |  | Robert › Namens-Antwort › „Standard-Trigger-Wörter“ | abweichend |  |
 | `ignore_callsigns` | ["tx-", "stream-", "stream,", "stream2,", "stream3,", "web-"… |  | Robert › Namens-Antwort › „Ignorierte Rufzeichen-Präfixe“ | abweichend |  |
 | `cooldown_s` | 90 | 0 … 3600 | Robert › Namens-Antwort › „Cooldown (Sek.)“ | = Standard |  |
 | `ollama_url` | http://192.0.0.17:11434 |  | Robert › Namens-Antwort › „Ollama-Server“ | abweichend |  |
 | `ollama_model` | llama3.2:3B |  | Robert › Namens-Antwort › „KI-Modell“ | abweichend |  |
-| `ollama_token` |  |  | Robert › KI-Funker › „Zugangs-Token (falls Server passwortgeschützt)“ | — |  |
-| `persona` | Du bist Jörg, ein CB-Funker aus Eickelborn (Kanal 74). |  | ? › None › „Meine Persona — wer antwortet?“ | = Standard |  |
+| `ollama_token` |  |  |  | — |  |
+| `persona` | Du bist Jörg, ein CB-Funker aus Eickelborn (Kanal 74). |  | Robert › Namens-Antwort › „Standard-Persona“ | = Standard |  |
 
 ### `voice.spielwiese` – Robert & Susi unter sich
 
 | Schlüssel | Standard | Grenzen | Admin-Ort | in config.json | Bedeutung |
 |---|---|---|---|---|---|
-| `enabled` | false |  | ? › None | abweichend | ── Spielwiese (10.11.2026) ──────────────────────────────────────────── Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
-| `raum` | KI-Raum |  |  | = Standard | ── Spielwiese (10.11.2026) ──────────────────────────────────────────── Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
-| `pause_min` | 45 |  |  | abweichend | ── Spielwiese (10.11.2026) ──────────────────────────────────────────── Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
-| `pause_max` | 90 |  |  | = Standard |  |
-| `wechsel_min` | 4 |  |  | abweichend |  |
-| `wechsel_max` | 8 |  |  | abweichend |  |
-| `von` | 08:00 |  | Robert › KI-Funker › „Von“ | = Standard |  |
-| `bis` | 21:00 |  |  | = Standard |  |
-| `themen` | [] |  |  | = Standard |  |
-| `nachrichten` | true |  | ? › status | = Standard |  |
-| `ruhe_nach_mensch_s` | 600 |  |  | = Standard |  |
-| `anbieter` |  |  |  | abweichend | Eigenes Sprachmodell nur fuer die Spielwiese (10.11.): anbieter "" = wie Robert/Susi sonst, modell "" = dessen Standard |
-| `modell` |  |  | ? › status › „Modell“ | abweichend | Eigenes Sprachmodell nur fuer die Spielwiese (10.11.): anbieter "" = wie Robert/Susi sonst, modell "" = dessen Standard |
-| `endlos` | false |  | ? › status | = Standard | Endlos (10.11.): nach jedem Gespraech -- auch wenn einer SKIP sagt -- sofort ein neues Thema, bis Stopp/Schalter aus |
-| `funk_raeume` | [] |  |  | abweichend | Echte Funkraeume (10.11.), in denen "unterhaltet euch ueber ..." ein kurzes Gespraech startet -- ohne Endlos |
-| `funk_wechsel` | 4 |  |  | = Standard | Echte Funkraeume (10.11.), in denen "unterhaltet euch ueber ..." ein kurzes Gespraech startet -- ohne Endlos |
-| `themenwechsel_nach` | 5 |  |  | abweichend | Neues Thema nach so vielen Wechseln auf einem Thema (oder frueher, wenn es sich festfaehrt); 0 = nie |
-| `websuche` | true |  | ? › status | = Standard | Zu jedem neuen Thema vorab im Netz nachschlagen (SearXNG) |
-| `wikipedia` | true |  | ? › status | = Standard | Freie Themen teils aus einem Wikipedia-Zufallsartikel (11.11.) |
+| `enabled` | false |  | Robert › Spielwiese | abweichend | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
+| `raum` | KI-Raum |  | Robert › Spielwiese | = Standard | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
+| `pause_min` | 45 |  | Robert › Spielwiese | abweichend | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
+| `pause_max` | 90 |  | Robert › Spielwiese | = Standard |  |
+| `wechsel_min` | 4 |  | Robert › Spielwiese | abweichend |  |
+| `wechsel_max` | 8 |  | Robert › Spielwiese | abweichend |  |
+| `von` | 08:00 |  | Robert › Spielwiese | = Standard |  |
+| `bis` | 21:00 |  | Robert › Spielwiese | = Standard |  |
+| `themen` | [] |  | Robert › Spielwiese | = Standard |  |
+| `nachrichten` | true |  | Robert › Spielwiese | = Standard |  |
+| `ruhe_nach_mensch_s` | 600 |  | Robert › Spielwiese | = Standard |  |
+| `anbieter` |  |  | Robert › Spielwiese | abweichend | Eigenes Sprachmodell nur fuer die Spielwiese (10.11.): anbieter "" = wie Robert/Susi sonst, modell "" = dessen Standard |
+| `modell` |  |  | Robert › Spielwiese | abweichend | Eigenes Sprachmodell nur fuer die Spielwiese (10.11.): anbieter "" = wie Robert/Susi sonst, modell "" = dessen Standard |
+| `endlos` | false |  | Robert › Spielwiese | = Standard | Endlos (10.11.): nach jedem Gespraech -- auch wenn einer SKIP sagt -- sofort ein neues Thema, bis Stopp/Schalter aus |
+| `funk_raeume` | [] |  | Robert › Spielwiese | abweichend | Echte Funkraeume (10.11.), in denen "unterhaltet euch ueber ..." ein kurzes Gespraech startet -- ohne Endlos |
+| `funk_wechsel` | 4 |  | Robert › Spielwiese | = Standard | Echte Funkraeume (10.11.), in denen "unterhaltet euch ueber ..." ein kurzes Gespraech startet -- ohne Endlos |
+| `themenwechsel_nach` | 5 |  | Robert › Spielwiese | abweichend | Neues Thema nach so vielen Wechseln auf einem Thema (oder frueher, wenn es sich festfaehrt); 0 = nie |
+| `websuche` | true |  | Robert › Spielwiese | = Standard | Zu jedem neuen Thema vorab im Netz nachschlagen (SearXNG) |
+| `wikipedia` | true |  | Robert › Spielwiese | = Standard | Freie Themen teils aus einem Wikipedia-Zufallsartikel (11.11.) |
 
 ### `voice.bot` – weitere Schlüssel (ohne Standard im Code, Lesestelle: `self.bot.get(...)`)
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `tagesprogramm_pro_antwort` | 2 |
-| `ignorieren` | Liste, 1 Einträge |
-| `openrouter_api_key` | (geheim) |
-| `mistral_api_key` | (geheim) |
-| `ausweich_provider` | mistral |
-| `mistral_model` | ministral-14b-latest |
-| `ausweich_nach_s` | 10.0 |
-| `ollama_cloud_api_key` | (geheim) |
-| `ollama_cloud_model` | beam |
-| `ausweich2_provider` | gemini |
-| `raeume` | Gruppe, 1 Einträge |
-| `mistral_reasoning_effort` | low |
-| `anthropic_api_key` | (geheim) |
-| `anthropic_model` | claude-haiku-5-5 |
-| `anthropic_budget_eur_monat` | 2 |
-| `prompt_zusatz` | Gruppe, 1 Einträge |
-| `fussball_panel_url` | (gesetzt) |
-| `anthropic_stream` | true |
+| Schlüssel | Typ / Wert | Admin-Ort | Bedeutung |
+|---|---|---|---|
+| `tagesprogramm_pro_antwort` | 2 |  | UNGENUTZT: kein Code liest diesen Schlüssel. Kann gelöscht werden. |
+| `ignorieren` | Liste, 1 Einträge | Robert › KI-Funker › „Nicht reagieren auf“ | Namen/Wörter, die NICHT als Namensruf zählen (Admin › Robert › KI-Funker). |
+| `openrouter_api_key` | (geheim) |  |  |
+| `mistral_api_key` | (geheim) | Robert › KI-Funker › „Mistral API-Key“ |  |
+| `ausweich_provider` | mistral | Robert › KI-Funker › „Ausweich, wenn die GPU-Box nicht antwortet“ | Erste Ausweichstufe, wenn das Hauptmodell ausfällt oder länger als `ausweich_nach_s` braucht. |
+| `mistral_model` | ministral-14b-latest | Robert › KI-Funker › „Mistral-Modell“ | Mistral-Modell der Ausweichstufe. |
+| `ausweich_nach_s` | 10.0 | Robert › KI-Funker › „spätestens nach“ | Nach so vielen Sekunden Wartezeit auf das Hauptmodell parallel die Ausweichstufe fragen. 0 = nur bei Fehler. |
+| `ollama_cloud_api_key` | (geheim) | Robert › KI-Funker › „Ollama-Cloud API-Key“ |  |
+| `ollama_cloud_model` | beam | Robert › KI-Funker › „Ollama-Cloud-Modell“ | Modell bei Ollama Cloud (Ausweichstufe). |
+| `ausweich2_provider` | gemini | Robert › KI-Funker › „Zweiter Ausweich, wenn auch der erste nichts liefert“ | Zweite Ausweichstufe (`ollama_cloud` oder `gemini`). |
+| `raeume` | Gruppe, 1 Einträge |  | Abweichungen je Raum, siehe Rangfolge oben (`_RAUM_*`). |
+| `mistral_reasoning_effort` | low | Robert › KI-Funker › „Nachdenken“ | `low`, `medium` oder `high` (Denktiefe bei Mistral). |
+| `anthropic_api_key` | (geheim) | Robert › KI-Funker › „Anthropic API-Key“ |  |
+| `anthropic_model` | claude-haiku-5-5 | Robert › KI-Funker › „Claude-Modell“ | Claude-Modell für den Funk. |
+| `anthropic_budget_eur_monat` | 2 |  | Monatsgrenze in Euro; darüber wird auf die Ausweichstufen umgeschaltet (0 = keine Grenze). |
+| `prompt_zusatz` | Gruppe, 1 Einträge |  | Zusatztext je Sprachmodell-Dienst, wird an den gemeinsamen Prompt gehängt (`_prompt_zusatz`). |
+| `fussball_panel_url` | (gesetzt) |  | Adresse des Fußball-Panels (Ergebnisse für das Tagesprogramm). |
+| `anthropic_stream` | true | Robert › KI-Funker | Antwort als Strom abrufen, damit der erste Satz früh gesendet werden kann (`_Vorstart`). |
 
 ## 5. Übrige Bereiche von `config.json`
 
 ### `tx_server`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `host` | (gesetzt) |
-| `port` | 8765 |
+Admin-Reiter: Admin › Zugang › FRN-Server
+
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `host` | (gesetzt) |  |
+| `port` | 8765 |  |
 
 ### `frn`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `server` | (gesetzt) |
-| `port` | 10024 |
+Admin-Reiter: Admin › Zugang › FRN-Server
+
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `server` | (gesetzt) |  |
+| `port` | 10024 |  |
 
 ### `icecast`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `host` | (gesetzt) |
-| `port` | 8005 |
-| `source_password` | (geheim) |
-| `admin_password` | (geheim) |
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `host` | (gesetzt) |  |
+| `port` | 8005 |  |
+| `source_password` | (geheim) |  |
+| `admin_password` | (geheim) |  |
 
 ### `auth`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `mode` | both |
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `mode` | both |  |
 
 ### `whisper`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `remote_url` | (gesetzt) |
-| `model` | Turbo-German (CT2) auf der GPU-Box |
-| `language` | de |
-| `initial_prompt` | CB-Funk, Kanal 74, Eickelborn, Lippstadt, Hamm, Soest, NRW. … |
-| `hotwords` | Peter, Hans, Robert, Susi, Anton, Heinrich, Jörg, Ingo, Gott… |
-| `ausweich` |  |
-| `ausweich_modell` | voxtral-small-transcribe-3 |
+Admin-Reiter: Admin › Funk & Audio › Transkription & Archiv
+
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `remote_url` | (gesetzt) | Whisper-Dienst auf der GPU-Box. Leer = lokal auf dem Pi (langsam). |
+| `model` | Turbo-German (CT2) auf der GPU-Box |  |
+| `language` | de |  |
+| `initial_prompt` | CB-Funk, Kanal 74, Eickelborn, Lippstadt, Hamm, Soest, NRW. … | Text, der Whisper vorangestellt wird (Namen, Orte). |
+| `hotwords` | Peter, Hans, Robert, Susi, Anton, Heinrich, Jörg, Ingo, Gott… | Rufnamen/Begriffe, die Whisper bevorzugen soll. |
+| `ausweich` |  | `mistral` = Ersatz-Erkennung, wenn die Box nicht antwortet. |
+| `ausweich_modell` | voxtral-small-transcribe-3 |  |
 
 ### `ui`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `title` | FRN Webstreams |
-| `subtitle` | Free Radio Network |
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `title` | FRN Webstreams |  |
+| `subtitle` | Free Radio Network |  |
 
 ### `crosslink`
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `enabled` | false |
-| `email` |  |
-| `password` |  |
-| `callsign` | (gesetzt) |
-| `room_a` | Eickelborn-CH74 |
-| `room_b` | Eickelborn-Freenet |
+Admin-Reiter: Admin › Zugang › Crosslink
+
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `enabled` | false |  |
+| `email` |  |  |
+| `password` |  |  |
+| `callsign` | (gesetzt) |  |
+| `room_a` | Eickelborn-CH74 |  |
+| `room_b` | Eickelborn-Freenet |  |
 
 ### `voice` (ohne bot / auto_reply / spielwiese)
 
-| Schlüssel | Typ / Wert |
-|---|---|
-| `enabled` | true |
-| `remote_url` | (gesetzt) |
-| `language` | de |
-| `piper_url` | (gesetzt) |
-| `xtts_url` | (gesetzt) |
-| `tts_engine` | xtts |
-| `speaker_id` | Gruppe, 6 Einträge |
-| `tts_fallback_local` | true |
-| `local_host` | (gesetzt) |
-| `local_port` | 10200 |
-| `local_voice` | de_DE-thorsten_emotional-medium |
-| `remote_voice` | de_DE-thorsten_emotional-medium |
-| `xtts_speaker` | viktor_eka |
-| `xtts_stream` | true |
-| `archive_auto_kleben` | Gruppe, 3 Einträge |
-| `bots_weitere` | Liste, 1 Einträge |
-| `voice_server_token` | (geheim) |
-| `tts_ausweich` |  |
-| `tts_pegel_db` | Gruppe, 1 Einträge |
-| `aussprache` | Gruppe, 2 Einträge |
-| `archive_denoise` | Gruppe, 3 Einträge |
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `enabled` | true |  |
+| `remote_url` | (gesetzt) |  |
+| `language` | de |  |
+| `piper_url` | (gesetzt) |  |
+| `xtts_url` | (gesetzt) |  |
+| `tts_engine` | xtts |  |
+| `speaker_id` | Gruppe, 6 Einträge | Sprecher-Erkennung: `threshold` (+ `short_threshold_2s/4s` für kurze Sprüche), `min_margin` = Mindestabstand zum Zweitbesten, `server_url` = ECAPA-Dienst. |
+| `tts_fallback_local` | true |  |
+| `local_host` | (gesetzt) |  |
+| `local_port` | 10200 |  |
+| `local_voice` | de_DE-thorsten_emotional-medium |  |
+| `remote_voice` | de_DE-thorsten_emotional-medium |  |
+| `xtts_speaker` | viktor_eka | Fester XTTS-Sprecher; Robert/Susi haben je einen eigenen (Admin › Robert › KI-Funker). |
+| `xtts_stream` | true |  |
+| `archive_auto_kleben` | Gruppe, 3 Einträge | Archiv klebt aufeinanderfolgende Sprüche desselben Rufzeichens zusammen: `max_gap_s` = größte Lücke, `max_total_s` = größte Gesamtlänge. |
+| `bots_weitere` | Liste, 1 Einträge |  |
+| `voice_server_token` | (geheim) |  |
+| `tts_ausweich` |  | Ausweichstimme (`mistral`), wenn die eigene TTS nicht antwortet. |
+| `tts_pegel_db` | Gruppe, 1 Einträge | Pegelkorrektur der Sprachausgabe in dB je Sprecher. |
+| `aussprache` | Gruppe, 2 Einträge | Wörterbuch Schreibweise → Aussprache für die Sprachausgabe (`_auto_send_voice`). |
+| `archive_denoise` | Gruppe, 3 Einträge | Entrauschte Hörfassung im Archiv (nur zum Anhören, nicht für Whisper): `enabled`, `url` (GPU-Box, Port 9007). |
+
+### `voice.speaker_id`
+
+Admin-Reiter: Admin › Funk & Audio › Sprecher-Erkennung
+
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `enabled` | true |  |
+| `threshold` | 0.65 |  |
+| `min_margin` | 0.05 |  |
+| `server_url` | (gesetzt) |  |
+| `short_threshold_2s` | 0.72 |  |
+| `short_threshold_4s` | 0.68 |  |
 
 ## 6. `config.ini`
 

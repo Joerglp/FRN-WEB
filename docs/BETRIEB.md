@@ -1,0 +1,65 @@
+# Betrieb – starten, prüfen, sichern, wiederherstellen
+
+Stand 02.12.2026. Einstellungen: [`EINSTELLUNGEN.md`](EINSTELLUNGEN.md) · Aufbau: [`ARCHITEKTUR.md`](ARCHITEKTUR.md) · Routen: [`API.md`](API.md) · GPU-Box: [`../gpubox/README.md`](../gpubox/README.md)
+
+## Dienste auf dem Pi (server01)
+
+| Dienst | Aufgabe | Neustart wirkt auf |
+|---|---|---|
+| `frn-server` | FRN-Server (Java, `/opt/FRN`) | trennt **alle** Funker kurz |
+| `frn-stream@quasel`, `@eickelborn`, `@eickelborn_ch74`, `@ki_raum` | je ein Stream-Client pro Raum (Audio → Icecast, Aufnahmen) | nur dieser Raum, laufende Aufnahme geht verloren |
+| `frn-tx-server` | Web, Admin, Archiv, Transkription, KI-Funker (Robert, Susi) | Web-Sitzungen, laufende Antwort; Gespräch geht danach weiter |
+| `icecast2` | Streams für den Browser | Hörer müssen neu laden |
+| Docker (SearXNG u. a.) | Websuche für den Bot (Port 8075) | Bot ohne Websuche, sonst nichts |
+
+```bash
+systemctl status frn-tx-server                     # läuft es?
+sudo systemctl restart frn-tx-server               # nach Code-/Config-Änderung (Config wirkt teils sofort über Admin)
+journalctl -u frn-tx-server -f                     # Live-Log; mit  -n 200 --no-pager  für die letzten Zeilen
+journalctl -u frn-tx-server --since "10 min ago" | grep -i "error\|Traceback"
+```
+
+Nach `restart` zuerst `journalctl -u frn-tx-server -n 30` ansehen: dort steht, ob Config, Archiv und Pipeline sauber hochgekommen sind.
+Python-Syntax vor dem Neustart prüfen: `python3 -c "import ast;ast.parse(open('/opt/FRN/stream/frn_tx_server.py').read())"`.
+
+## Wo liegen die Logs?
+
+| Was | Wo |
+|---|---|
+| TX-Server, Bot, Archiv | `journalctl -u frn-tx-server` |
+| Stream-Clients | `journalctl -u frn-stream@<raum>` |
+| Transkription (Whisper-Läufe, Verlässlichkeit) | `/opt/FRN/stream/transcription.log` |
+| FRN-Server | `/opt/FRN/logs/server.log` (stündlich rotiert) |
+| Bot-Antworten / Spielwiese (Rohdaten zum Auswerten) | `bot_replies.jsonl`, `spiel_debug.jsonl` in `/opt/FRN/stream/` |
+| Claude-Verbrauch (Kosten) | `claude_usage.json`, Admin › KI-Dienste |
+| GPU-Box-Dienste | dort: `journalctl -u whisper-api` usw., `~/ecapa_server.log`, `/tmp/denoise.log` |
+
+Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin › System › Ablaufverfolgung (Weg eines einzelnen Spruchs durch die Bot-Entscheidung).
+
+## Sichern und Wiederherstellen
+
+- **Code** liegt in Git (`/opt/FRN/stream` = Repo `Joerglp/FRN-WEB`). `config.json` ist **nicht** im Git (Geheimnisse, Rechte 0600).
+- **Vor jeder Änderung** eine Kopie nach `/opt/FRN/backups/<datei>.bak-<JJJJMMTT>-<grund>` (so entstehen die vorhandenen ~150 Sicherungen). Zurück: Kopie über die Datei legen, Dienst neu starten.
+- **Aufnahmen:** `/opt/FRN/recordings/` (aufbereitet) und `/opt/FRN/recordings/raw/` (unverändert) werden nach `max_age_days` = 14 Tagen gelöscht. Dauerhafte Kopien: `/opt/FRN/sicherung-wavs/` (kein Aufräumen, von Hand).
+- **Archiv-Datenbank** (SQLite): `/opt/FRN/archive/frn_archive.db` (dort liegen auch die Opus-Dateien des Archivs). Konten, Räume, Benutzer, Notizbuch: Dateien in `/opt/FRN/stream/` (`konten.json`, `tx_rooms.json`, `tx_users.json`, …) – bei größeren Eingriffen mitsichern.
+- **Zugangsdaten** (GPU-Box, API-Schlüssel): `/opt/FRN/zugangsdaten.txt`, Rechte 0600, nie ins Git oder in Doku schreiben.
+
+## Häufige Handgriffe
+
+| Aufgabe | Wie |
+|---|---|
+| Robert/Susi an- oder ausschalten | Admin › Robert › KI-Funker (`enabled`), oder je Raum in der Raumtabelle |
+| Sprachmodell wechseln / Ausweichkette ändern | Admin › System › KI-Dienste (`provider`, `ausweich_provider`, `ausweich2_provider`) |
+| Whisper wieder lokal statt GPU-Box | `whisper.remote_url` leer lassen (langsam!), zurück: `http://<GPU-Box>:9001/transcribe` |
+| Neuen FRN-Raum/Stream | Abschnitt in `config.ini` `[streams]` + `systemctl enable --now frn-stream@<name>` (+ Konto, Raum im Admin) |
+| Ablaufplan/Doku aktualisieren | `python3 docs/gen_einstellungen.py && python3 docs/gen_api.py`, Artifact „Vom Funkspruch ins Archiv“ pflegen |
+| Archiv-Eintrag mit Whisper prüfen | Archiv-Seite › Eintrag › „Mit Whisper testen“ (Admin-Login nötig, sonst „unauthorized“) |
+
+## Fallstricke aus dem Betrieb
+
+- **GPU-Box nicht erreichbar / Hänger bei großen Antworten:** MTU-Blackhole (Pakete über 1408 Byte werden verworfen); dauerhafte Host-Route im NetworkManager nötig (siehe Notiz im Gedächtnis „GPU-Box MTU-Blackhole“).
+- **Lange Antworten des lokalen Modells sind normal**, wenn die Firma die Box nutzt (deren Anfragen haben Vorrang).
+- **Dienst per `pkill -f` stoppen:** Muster so schreiben, dass es die eigene Befehlszeile nicht trifft (`[d]enoise_server`), sonst beendet man die SSH-Sitzung mit.
+- **ffmpeg-Versionen unterscheiden sich** (Pi 7.1, GPU-Box 8.0): Filter wie `dynaudnorm` klingen dort anders; auf der Box wird `loudnorm` benutzt.
+- **Nach Neustart der GPU-Box** starten ECAPA (Cron-Watchdog), Rauschfilter (`@reboot`) und gemma4-Vorladen über Cron, die übrigen über systemd; Whisper wird per Timer zwischen den Grafikkarten umgeschaltet (`switch_whisper_gpu.sh`).
+- **Anmeldung „unauthorized“** im Archiv/Admin: Login-Token abgelaufen, neu anmelden.
