@@ -211,7 +211,7 @@ audio {
 .tx-callsign span { color: var(--muted); font-size: 0.85em; }
 .tx-actions { display: flex; gap: 8px; }
 
-#logout-btn, #admin-btn {
+#logout-btn, #admin-btn, #last-btn {
   background: none; border: 1px solid var(--dim); color: var(--muted);
   font-family: 'Share Tech Mono', monospace;
   font-size: 0.68em; letter-spacing: 0.08em;
@@ -219,7 +219,7 @@ audio {
   transition: border-color 0.15s, color 0.15s;
 }
 #admin-btn { display: none; border-color: rgba(79,195,247,0.3); }
-#logout-btn:hover, #admin-btn:hover {
+#logout-btn:hover, #admin-btn:hover, #last-btn:hover {
   border-color: var(--chrome); color: var(--text);
 }
 #admin-btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -440,6 +440,28 @@ audio {
   overflow-y: auto;
 }
 #admin-overlay.open { display: flex; }
+/* Seitenleiste von rechts: ab 900 px Breite rueckt die Seite zusammen und beides
+   steht nebeneinander, darunter (Handy) legt sich die Leiste ueber die Seite. */
+#last-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 900;
+  width: min(400px, 100vw); display: flex; flex-direction: column;
+  background: var(--panel); border-left: 1px solid var(--border);
+  box-shadow: -12px 0 40px rgba(0,0,0,0.5);
+  transform: translateX(105%); visibility: hidden;
+  transition: transform .25s ease, visibility 0s linear .25s;
+  padding-bottom: env(safe-area-inset-bottom); }
+#last-drawer.open { transform: translateX(0); visibility: visible; transition: transform .25s ease; }
+#last-drawer .admin-header { flex: 0 0 auto; padding-top: calc(14px + env(safe-area-inset-top)); }
+#last-list { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+body { transition: margin .25s ease; }
+@media (min-width: 900px) { body.last-open { margin-right: 400px; margin-left: auto; } }
+@media (prefers-reduced-motion: reduce) { #last-drawer, body { transition: none; } }
+#last-list .l-row { padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 0.85em; }
+#last-list .l-head { display: flex; gap: 10px; align-items: baseline; color: var(--muted);
+  font-family: 'Share Tech Mono', monospace; font-size: 0.85em; flex-wrap: wrap; }
+#last-list .l-call { color: var(--accent); font-weight: 700; }
+#last-list .l-text { margin-top: 2px; line-height: 1.4; overflow-wrap: anywhere; }
+#last-list .l-row.unsicher .l-text { color: var(--muted); font-style: italic; }
+#last-list audio { width: 100%; height: 30px; margin-top: 4px; }
 
 .admin-panel {
   background: var(--panel);
@@ -1132,6 +1154,7 @@ audio {
         <span>LOGGED IN &nbsp;</span><span id="tx-info"></span>
       </div>
       <div class="tx-actions">
+        <button id="last-btn" onclick="openLast()" title="Die letzten 20 Funksprüche">☰ LETZTE 20</button>
         <button id="admin-btn" onclick="openAdmin()">⚙ ADMIN</button>
         <button id="logout-btn" onclick="doLogout()">ABMELDEN</button>
       </div>
@@ -1274,6 +1297,22 @@ audio {
         <button onclick="closeRecordModal()">Abbrechen</button>
       </div>
     </div>
+  </div>
+</div>
+
+<div id="last-drawer" aria-label="Letzte 20 Funksprüche">
+  <div style="display:contents">
+    <div class="admin-header">
+      <div class="led active"></div>
+      <h2 style="font-size:0.8em">LETZTE 20 FUNKSPRÜCHE</h2>
+      <select id="last-scope" onchange="loadLast()" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:4px 6px;font-size:0.8em">
+        <option value="raum">dieser Raum</option>
+        <option value="alle">alle Räume</option>
+      </select>
+      <button class="admin-close" style="font-size:0.9em" onclick="loadLast()" title="Aktualisieren">↻</button>
+      <button class="admin-close" onclick="closeLast()">✕</button>
+    </div>
+    <div id="last-list"><div class="l-row" style="color:var(--muted)">Lade …</div></div>
   </div>
 </div>
 
@@ -4419,6 +4458,48 @@ function updateLevel() {
 // ══════════════════════════════════════════════════════════════════════════
 // ADMIN
 // ══════════════════════════════════════════════════════════════════════════
+// ── Letzte 20 Funksprüche (02.12.) ──────────────────────────────────────────
+function openLast() {
+  document.getElementById("last-drawer").classList.add("open");
+  document.body.classList.add("last-open");
+  loadLast();
+}
+function closeLast() {
+  document.getElementById("last-drawer").classList.remove("open");
+  document.body.classList.remove("last-open");
+  document.querySelectorAll("#last-list audio").forEach(a => a.pause());
+}
+function _lastAudioUrl(datei) {
+  const ogg = document.createElement("audio").canPlayType('audio/ogg; codecs="opus"');
+  return "/api/archive/audio/" + encodeURIComponent(datei) + (ogg ? "" : "?fmt=m4a");
+}
+async function loadLast() {
+  const box = document.getElementById("last-list");
+  const scope = document.getElementById("last-scope").value;
+  const raum = scope === "raum" ? (document.getElementById("room-select")?.selectedOptions[0]?.text || "") : "";
+  try {
+    const r = await fetch("/api/archive?limit=20" + (raum ? "&room=" + encodeURIComponent(raum) : ""));
+    const d = await r.json();
+    if (!r.ok || d.error) { box.innerHTML = `<div class="l-row">Fehler: ${esc(d.error || r.status)}</div>`; return; }
+    const heute = new Date().toISOString().slice(0, 10);
+    const zeilen = (d.entries || []).map(e => {
+      const t = String(e.time || "");
+      const zeit = t.startsWith(heute) ? t.slice(11) : t.slice(8, 10) + "." + t.slice(5, 7) + ". " + t.slice(11, 16);
+      const text = (e.text || "").trim();
+      const leer = !text;
+      return `<div class="l-row${e.confidence === 0 ? " unsicher" : ""}">
+        <div class="l-head"><span>${esc(zeit)}</span><span class="l-call">${esc(e.callsign || "?")}</span>
+          ${scope === "alle" ? `<span>${esc(e.room || "")}</span>` : ""}<span>${esc(String(e.duration_s))} s</span></div>
+        <div class="l-text">${leer ? "(kein Text)" : esc(text)}</div>
+        ${e.has_audio ? `<audio controls preload="none" src="${_lastAudioUrl(e.audio_file)}"></audio>` : ""}
+      </div>`;
+    });
+    box.innerHTML = zeilen.length ? zeilen.join("") : `<div class="l-row" style="color:var(--muted)">Keine Funksprüche gefunden.</div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="l-row">Fehler: ${esc(String(e))}</div>`;
+  }
+}
+
 function openAdmin() {
   document.getElementById("admin-overlay").classList.add("open");
   showAdminTab("overview");
