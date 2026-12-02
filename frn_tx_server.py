@@ -94,7 +94,13 @@ class _Vorstart:
             return
 
     def _abbruch(self) -> bool:
-        self.ueberholt = bool(self.pruefen and self.srv._antwort_ueberholt(self.room_name, self.heard_ts))
+        # Beim Namen gerufen (spaet): nur verwerfen, wenn die Antwort beim Warten auf
+        # den Kanal > 30 s alt wurde UND inzwischen jemand anderes gesprochen hat
+        # (02.12. 16:42: Antwort kam nach 47 s mitten ins weiterlaufende Gespraech)
+        _v = float(self.bot.get("antwort_verfall_s", 30) or 0)
+        pruefen = self.pruefen or (getattr(self, "spaet", False) and _v > 0
+                                   and time.time() - self.heard_ts > _v)
+        self.ueberholt = bool(pruefen and self.srv._antwort_ueberholt(self.room_name, self.heard_ts))
         return self.ueberholt
 
     def _tx_start(self):
@@ -2331,6 +2337,7 @@ class TXServer:
             "ollama_num_predict":       (0, 4096),
             "follow_up_window_s":       (0, 3600),   # 0 = keine Anschlussfragen
             "follow_up_max":            (0, 50),     # 0 = unbegrenzt
+            "antwort_verfall_s":        (0, 600),    # 0 = nie verwerfen
             "history_max_age_s":        (600, 86400),# Verlauf hoechstens so alt
             "begruessung_ruhe_h":       (0.5, 48),
             "begruessung_min_sprueche": (1, 200),
@@ -2373,6 +2380,10 @@ class TXServer:
         # (dann muss der Name wirklich in jedem Spruch stehen).
         "follow_up_window_s": 120,
         "follow_up_max": 3,
+        # Antwort auf einen Namensruf verfaellt, wenn sie vor dem Senden aelter als
+        # so viele Sekunden ist (Kanal belegt) UND inzwischen jemand anderes
+        # gesprochen hat. 0 = nie verwerfen.
+        "antwort_verfall_s": 30,
         # Wie weit der Verlauf hoechstens zurueckreicht (Sekunden). Die Anzahl
         # begrenzt history_len; diese Grenze wirkt nur in ruhigen Phasen.
         "history_max_age_s": 10800,
@@ -2885,6 +2896,8 @@ class TXServer:
         r"unser\w*|mein\w*|dein\w*|sein\w*|ihr\w*|ein|einen|einem|kein\w*|namens)\W*$")
     # "den/dem" raus (10.10.): "Robert, den Zuhälter" ist ein Spitzname, kein Relativsatz
     _ERWAEHNT_NACH = re.compile(r"^\W*(der|wo|welcher)\s+\w+")
+    _ERWAEHNT_DIREKT = re.compile(
+        r"\b(der|den|dem|des|vom|von|mit|beim|bei|zum|f[uü]r|fuer|[uü]ber|ueber|ohne|namens)\s+$")
     _DU_RE = re.compile(r"\b(du|dir|dich|dein\w*)\b")
 
     # "Was macht dein Robert?" (16.10., an Susi): Besitzwort vor dem Namen ist
@@ -2907,6 +2920,12 @@ class TXServer:
                            and self._KOSENAME_NACH.match(low[m.end():])):
             return True
         ende = min([i for i in (low.find(z, m.end()) for z in ".!?") if i >= 0] or [len(low)])
+        # 02.12. 16:42 "Wunder, vom Robert hat nichts erzaehlt, ne?" -- Praeposition/
+        # Artikel DIREKT vor dem Namen ist Rede ueber ihn, auch als Frage. Nur
+        # die Schlussformel ", kommt." macht daraus wieder einen Anruf.
+        if (self._ERWAEHNT_DIREKT.search(low[anfang + 1:m.start()])
+                and not self._KOMMT_SCHLUSS.search(low[m.end():ende])):
+            return True
         if ende < len(low) and low[ende] == "?":
             return False
         if self._DU_RE.search(low[anfang + 1:ende]):
@@ -5007,6 +5026,7 @@ class TXServer:
                         and not fertig):
                     vs = _Vorstart(self, room, room_name, bot, hist, heard_ts, trigger_ts,
                                    not nachlegen and not vorrang and trigger_ts is not None)
+                    vs.spaet = bool(vorrang and not nachlegen and trigger_ts is not None)
                     _tok = _BOT_STREAM_CB.set(vs.delta)
                 try:
                     answer = await self._bot_ollama(bot, hist, search_query=search_query,
@@ -5193,7 +5213,10 @@ class TXServer:
 
             def _abbruch():
                 nonlocal ueberholt
-                ueberholt = pruefen and self._antwort_ueberholt(room_name, heard_ts)
+                _v = float(bot.get("antwort_verfall_s", 30) or 0)
+                _p = pruefen or (vorrang and not nachlegen and trigger_ts is not None
+                                 and bool(gehoert) and _v > 0 and time.time() - heard_ts > _v)
+                ueberholt = _p and self._antwort_ueberholt(room_name, heard_ts)
                 return ueberholt
 
             sent = None

@@ -1789,12 +1789,18 @@ body { transition: margin .25s ease; }
               <label>Max. Anschluss-Antworten <small>ohne neuen Namensruf, 0 = unbegrenzt</small></label>
               <input type="number" id="bot-followup-max" min="0" max="50" step="1" autocomplete="off">
             </div>
+            <div class="form-field">
+              <label>Antwort verfällt nach (Sek.) <small>0 = nie</small></label>
+              <input type="number" id="bot-verfall" min="0" max="600" step="5" autocomplete="off">
+            </div>
           </div>
           <div class="adm-hint">
             Anschlussfragen: Nach seiner Sendung bleibt er so lange ohne Namensnennung ansprechbar
             („Geht deine Suche nicht?"). Der Zeitraum beginnt mit jeder seiner Sendungen neu und
             gilt nur zusammen mit „Nur auf Ansprache". Nach der eingestellten Zahl Antworten ohne
-            Namensruf ist Schluss, bis ihn wieder jemand mit Namen anspricht. Das verhindert, dass er
+            Namensruf ist Schluss, bis ihn wieder jemand mit Namen anspricht. „Antwort verfällt":
+            Musste er auf den Kanal warten und hat inzwischen jemand anderes gesprochen, wird seine
+            Antwort auf einen Namensruf nach so vielen Sekunden verworfen. Das verhindert, dass er
             sich endlos in fremde Gespräche einklinkt. Erzählungen über einen anderen Robert
             („…da war der Robert, der sagt…“) zählen nicht als Ansprache.
           </div>
@@ -5233,6 +5239,7 @@ const GRENZ_FELDER = {
   "bot-ollama-numctx": ["bot", "ollama_num_ctx", 1],
   "bot-followup": ["bot", "follow_up_window_s", 1],
   "bot-followup-max": ["bot", "follow_up_max", 1],
+  "bot-verfall": ["bot", "antwort_verfall_s", 1],
   "bot-ollama-numpredict": ["bot", "ollama_num_predict", 1],
   "bot-temperatur": ["bot", "temperature", 1],
   "ar-cooldown": ["auto_reply", "cooldown_s", 1],
@@ -5373,6 +5380,7 @@ async function loadBotAdmin() {
     document.getElementById("bot-only-addressed").checked = !!d.only_when_addressed;
     document.getElementById("bot-followup").value = d.follow_up_window_s ?? 120;
     document.getElementById("bot-followup-max").value = d.follow_up_max ?? 3;
+    document.getElementById("bot-verfall").value = d.antwort_verfall_s ?? 30;
     document.getElementById("bot-begruessung").checked = d.begruessung_enabled !== false;
     document.getElementById("bot-begr-ruhe").value     = d.begruessung_ruhe_h ?? 3;
     document.getElementById("bot-begr-sprueche").value = d.begruessung_min_sprueche ?? 6;
@@ -5873,6 +5881,7 @@ async function saveBotAdmin() {
     unsicher_markieren:    document.getElementById("bot-unsicher").checked,
     follow_up_window_s:    numOderStandard("bot-followup", 120),   // 0 gueltig = aus
     follow_up_max:         numOderStandard("bot-followup-max", 3),
+    antwort_verfall_s:     numOderStandard("bot-verfall", 30),   // 0 gueltig = nie verwerfen
     begruessung_enabled:   document.getElementById("bot-begruessung").checked,
     begruessung_ruhe_h:    numOderStandard("bot-begr-ruhe", 3),
     begruessung_min_sprueche: numOderStandard("bot-begr-sprueche", 6),
@@ -6306,7 +6315,7 @@ const BR_NAMEN = {
   nachrichten_enabled: "Nachrichten ausrichten", tagesprogramm_enabled: "Tagesprogramm im Prompt",
   websearch_enabled: "Websuche",
   cooldown_s: "Cooldown (Sek.)", conversation_window_s: "Gesprächsfenster (Sek.)",
-  follow_up_window_s: "Anschlussfragen (Sek.)", follow_up_max: "Anschlussfragen max.",
+  follow_up_window_s: "Anschlussfragen (Sek.)", follow_up_max: "Anschlussfragen max.", antwort_verfall_s: "Antwort verfällt (Sek.)",
   silence_call_threshold_s: "Ruf nach Funkstille (Sek.)", begruessung_ruhe_h: "Begrüßung: Ruhe vorher (Std.)",
   begruessung_min_sprueche: "Begrüßung: ab Sprüchen", begruessung_warte_min: "Begrüßung: Wartezeit min (Min.)",
   begruessung_warte_max: "Begrüßung: Wartezeit max (Min.)", temperature: "Temperatur",
