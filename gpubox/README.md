@@ -158,7 +158,7 @@ ruft die Dienste über die Adressen in `config.json` auf (siehe `docs/EINSTELLUN
 | 9003 | Piper (Ausweichstimme, Emotionen) | systemd `piper-api` | `~/piper_server.py`, Modelle `~/piper_models/` |
 | 9005 | ECAPA Sprecher-Erkennung | Cron-Watchdog `ecapa_watchdog.sh` (alle 5 min und `@reboot`) | `~/ecapa_server.py` |
 | 9007 | Rauschfilter (nur Archiv-Anhörfassung) | Cron `@reboot` (60 s verzögert) | `~/denoise_server.py` (Kopie hier: `denoise_server.py`), Modell `~/models/rnn_std.rnnn` |
-| 11439 | Sprachmodell gemma4 (Ollama-kompatibler Adapter → llama-server 11438) | systemd `llama-buv`, Wächter `a2000-priority-guard` | Vorladen per Cron `gemma_preload.sh` |
+| 11439 | Sprachmodell gemma4 (Ollama-kompatible Brücke → llama-server 11438) | systemd `llama-buv` (Server), `a2000-priority-guard` (heute noch Host der Brücke; Ablösung durch `llama-bridge`, s. u.) | `~/ki/llama_bridge.py` + `llama_ollama_adapter.py` (Kopien hier), Vorladen per Cron `gemma_preload.sh` |
 | 8080 | Open WebUI | systemd `ollama_webui` | – |
 
 **Rauschfilter (`denoise_server.py`):** `POST /denoise` mit WAV im Body liefert eine entrauschte WAV (8 kHz mono); `GET /health` antwortet `ok`.
@@ -168,3 +168,11 @@ Er ruft `ffmpeg` mit `aresample=48000,arnndn=m=<Modell>,loudnorm=I=-18:TP=-2:LRA
 das Ergebnis (gemessen 02.12.2026), Whisper bekommt die aufbereitete WAV ohne Entrauschen.
 
 Whisper-Dienst: Hotwords und `initial_prompt` kommen vom Pi; die GPU wird tagsüber/nachts per Timer mit `switch_whisper_gpu.sh` zwischen T1000 und A2000 umgeschaltet.
+
+**Wer nutzt gemma4?** Das Hauptmodell für den Funk ist Claude Haiku (Cloud), gemma4 läuft nur für Nebenaufgaben des Pi (u. a. nächtlicher Rückblick um 03:00; etwa 30 Anfragen am Tag laut Journal) und für die Firma (Open WebUI, hat Vorrang).
+
+**Wächter `a2000-priority-guard` → Brücke `llama-bridge` (Stand 02.12.2026, getestet auf Ausweichport 19439):**
+Der Dienst `a2000-priority-guard` startet in einem Prozess drei Anschlüsse: 11437 und 9010 (Whisper-Vorrang vor Ollama/XTTS, vom Pi seit der Umstellung
+nicht mehr benutzt) und 11439 (die gemma4-Brücke, im Code schon ohne Vorrang: `if False and ...`). Nur die Brücke wird gebraucht.
+`llama_bridge.py` startet allein die Brücke; die Unit `llama-bridge.service` (Installationsschritte im Kopf der Datei) ersetzt den Wächter. Umstellung nur mit sudo auf der Box,
+kurze Unterbrechung von 11439 (Sekunden); `a2000_priority_guard.py` bleibt als Sicherung auf der Box liegen.

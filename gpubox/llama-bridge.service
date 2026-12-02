@@ -1,0 +1,23 @@
+# Ersetzt a2000-priority-guard.service. Installieren (auf der GPU-Box, mit sudo):
+#   sudo cp llama-bridge.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl disable --now a2000-priority-guard
+#   sudo systemctl enable --now llama-bridge
+# Rueckweg: sudo systemctl disable --now llama-bridge && sudo systemctl enable --now a2000-priority-guard
+[Unit]
+Description=Ollama-kompatible Bruecke vor llama-server (gemma4, Port 11439)
+After=network-online.target llama-buv.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/home/administrator/ki
+ExecStart=/home/administrator/buv/bin/python3 /home/administrator/ki/llama_bridge.py
+Restart=always
+RestartSec=3
+Environment="PYTHONUNBUFFERED=1"
+Environment=LLAMA_BRIDGE_CONTEXT=32768
+
+[Install]
+WantedBy=multi-user.target

@@ -16,7 +16,7 @@ Einstellungen und ihre Orte: [`EINSTELLUNGEN.md`](EINSTELLUNGEN.md) · HTTP-Rout
 | TTS XTTS / Piper | GPU-Box | 9002 / 9003 |
 | Sprecher-Erkennung (ECAPA) | GPU-Box | 9005 |
 | Rauschfilter (nur Archiv-Anhörfassung) | GPU-Box | 9007 |
-| Sprachmodell lokal (gemma4) | GPU-Box | 11439 (Firma hat Vorrang, einzelne lange Zeiten sind normal) |
+| Sprachmodell lokal (gemma4) | GPU-Box | 11439: **nicht** das Funk-Hauptmodell (das ist Claude Haiku), nur Nebenaufgaben (z. B. Rückblick) und die Firma, die Vorrang hat; einzelne lange Zeiten sind normal |
 | Sprachmodell Funk | Cloud | Claude Haiku (`anthropic`), dann Mistral, dann Gemini |
 | Websuche | Pi (Docker) | SearXNG |
 
