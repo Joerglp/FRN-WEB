@@ -1095,6 +1095,8 @@ body { transition: margin .25s ease; }
       <div class="rx-bar-left">
         <span class="led" id="led-rx"></span>
         <span class="rx-bar-label" id="rx-label">RX</span>
+        <span class="rx-bar-label" id="rx-sprecher" style="color:var(--accent2);font-weight:bold;margin-left:6px"></span>
+        <span class="rx-bar-label" id="rx-erkannt" title="Von der Stimmerkennung erkannt" style="color:var(--green);margin-left:6px"></span>
       </div>
       <div class="rx-vu-segs" id="rx-vu-segments"></div>
       <input type="range" id="rx-vol-slider" min="0" max="1" step="0.05"
@@ -3985,6 +3987,17 @@ function onWsMessage(evt) {
     appendChatMessage(msg.from, msg.text);
     _setTabAlert("CHAT");
     _notify("FRN Chat", msg.from + ": " + msg.text);
+  } else if (msg.type === "rx_speaker") {
+    const el = document.getElementById("rx-sprecher");
+    if (el) el.textContent = msg.name ? "· " + msg.name : "";
+    if (msg.name) { const e2 = document.getElementById("rx-erkannt"); if (e2) e2.textContent = ""; }
+  } else if (msg.type === "rx_speaker_id") {
+    const e2 = document.getElementById("rx-erkannt");
+    if (e2) {
+      e2.textContent = msg.name ? "✓ " + msg.name : "";
+      clearTimeout(window._rxErkanntT);
+      window._rxErkanntT = setTimeout(() => { e2.textContent = ""; }, 10000);
+    }
   } else if (msg.type === "clients") {
     renderUserList(msg.clients || []);
     const cnt = (msg.clients || []).length;

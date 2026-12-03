@@ -17,7 +17,7 @@ Einstellungen und ihre Orte: [`EINSTELLUNGEN.md`](EINSTELLUNGEN.md) · HTTP-Rout
 | Sprecher-Erkennung (ECAPA) | GPU-Box | 9005 |
 | Rauschfilter (nur Archiv-Anhörfassung) | GPU-Box | 9007 |
 | Sprachmodell lokal (gemma4) | GPU-Box | 11439: **nicht** das Funk-Hauptmodell (das ist Claude Haiku), nur Nebenaufgaben (z. B. Rückblick) und die Firma, die Vorrang hat; einzelne lange Zeiten sind normal |
-| Sprachmodell Funk | Cloud | Claude Haiku (`anthropic`), dann Mistral, dann Gemini |
+| Sprachmodell Funk | Cloud | Claude Haiku (`anthropic`), dann GPU-Box (gemma4), dann Gemini (Mistral seit 03.12.2026 aus der Kette, kostenlose API endet 01.01.2027) |
 | Websuche | Pi (Docker) | SearXNG |
 
 Die Transkriptions-Pipeline läuft **im TX-Server-Prozess**; ihr Hook `pipeline.on_transcript` zeigt auf `TXServer.on_transcript` (`frn_tx_server.py`, Start in `main`).

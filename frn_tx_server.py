@@ -76,6 +76,16 @@ _BOT_KONTEXT: contextvars.ContextVar[str] = contextvars.ContextVar("frn_bot", de
 _BOT_STREAM_CB: contextvars.ContextVar = contextvars.ContextVar("frn_bot_stream_cb", default=None)
 
 
+def _ist_skip(t):
+    """True, wenn das Modell schweigen will: "SKIP" oder eine Klammer-Variante
+    wie "[Keine Antwort]" (Haiku, 03.12. 06:18: wurde sonst gesprochen)."""
+    t = (t or "").strip().strip('"\'*_ ')
+    if t.upper().startswith("SKIP"):
+        return True
+    return bool(re.match(r"^[\[(<]\s*(keine\s+antwort|kein\s+kommentar|schweig\w*|skip|stumm|nichts)\b",
+                         t, re.I))
+
+
 class _Vorstart:
     """Beginnt zu senden, sobald der ERSTE Satz von Claude komplett ist, waehrend
     der Rest noch geschrieben wird (anthropic_stream). Der erste Satz geht erst
@@ -134,7 +144,7 @@ class _Vorstart:
     def _start(self, roh: str):
         try:
             srv, bot = self.srv, self.bot
-            if roh.upper().startswith("SKIP"):
+            if _ist_skip(roh):
                 self.tot = True
                 return
             satz, _st = srv._emotion_abtrennen(roh, bot)
@@ -429,6 +439,8 @@ class FRNTXRoom:
         self._reader_task:    asyncio.Task | None = None
         self._tx_approved     = asyncio.Event()
         self._rx_letzt        = 0.0  # letztes empfangenes Sprachpaket (request_tx)
+        self._rx_sp           = ""   # wer gerade spricht (Anzeige auf der TX-Seite)
+        self._rx_sp_task      = None
         self._encoder         = GSMEncoder()
         self._pcm_buf         = b""
         self._clients: list   = []   # last received MARKER_CLIENTS list
@@ -747,6 +759,10 @@ class FRNTXRoom:
                         if len(buf) < 328:
                             break
                         self._rx_letzt = time.time()
+                        try:
+                            self._rx_sprecher_pruefen(buf[1:3])
+                        except Exception as e:
+                            log.debug("[%s] rx_sprecher: %s", self.name, e)
                         if self.on_rx_audio:
                             try:
                                 self.on_rx_audio(self.name)
@@ -857,6 +873,37 @@ class FRNTXRoom:
     async def _dispatch_message(self, sender: str, text: str):
         """Broadcast an incoming FRN text message to all connected chat clients."""
         payload = {"type": "chat", "from": sender, "text": text}
+        dead = set()
+        for ws in list(self._chat_clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.add(ws)
+        self._chat_clients -= dead
+
+    def _rx_sprecher_pruefen(self, idx_bytes: bytes):
+        """Name des Sprechers aus dem Sprachpaket; bei Wechsel an die TX-Seiten melden."""
+        if not self._chat_clients:
+            return
+        idx = struct.unpack(">H", idx_bytes)[0]
+        name = ""
+        if 1 <= idx <= len(self._clients):
+            name = self._clients[idx - 1].get("ON", "") or ""
+        if name and name != self._rx_sp:
+            self._rx_sp = name
+            asyncio.create_task(self._sende_rx_sprecher(name))
+        if name and (self._rx_sp_task is None or self._rx_sp_task.done()):
+            self._rx_sp_task = asyncio.create_task(self._rx_sprecher_ende())
+
+    async def _rx_sprecher_ende(self):
+        """Nach 1,2 s ohne Sprachpaket die Anzeige leeren."""
+        while time.time() - self._rx_letzt < 1.2:
+            await asyncio.sleep(0.4)
+        self._rx_sp = ""
+        await self._sende_rx_sprecher("")
+
+    async def _sende_rx_sprecher(self, name: str, typ: str = "rx_speaker"):
+        payload = {"type": typ, "name": name}
         dead = set()
         for ws in list(self._chat_clients):
             try:
@@ -1783,6 +1830,11 @@ class TXServer:
         # Raum fuer _bot_cfg() setzen (03.11.); hier angelegte Tasks erben ihn.
         tok = self._raum_setzen(room_name)
         try:
+            # Erkannter Sprecher (Stimmerkennung) nachtraeglich auf den TX-Seiten zeigen
+            if (callsign or "").strip():
+                _r = next((r for r in self.rooms.values() if r.name == room_name), None)
+                if _r is not None and _r._chat_clients:
+                    asyncio.create_task(_r._sende_rx_sprecher(callsign.strip(), "rx_speaker_id"))
             await self._on_transcript_kern(room_name, callsign, text, ts, confidence)
         finally:
             _BOT_RAUM.reset(tok)
@@ -4831,7 +4883,7 @@ class TXServer:
                 t = t[m[-1].end():].strip()
             t = self._EMOJI_RE.sub("", t).replace("*", "")
             t = re.sub(r"\s{2,}", " ", t).strip()
-            return "" if (not t or t.upper().startswith("SKIP")) else t
+            return "" if (not t or _ist_skip(t)) else t
 
         mein = sauber(teile[0], ich)
         ihr = sauber(teile[1], pname) if len(teile) > 1 else ""
@@ -6148,7 +6200,7 @@ class TXServer:
             text, stimmung = self._emotion_abtrennen(roh or "", bot)
             text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip().strip('"')
             text = re.sub(r"^\[?\d{1,2}:\d{2}\]\s*", "", text).strip()
-            if not text or text.upper().startswith("SKIP") or len(text) > 300:
+            if not text or _ist_skip(text) or len(text) > 300:
                 log.info("[%s] Begrüßung: keine brauchbare Antwort (%.60r)", room_name, roh)
                 return
             if not stimmung and bot.get("emotion_auto"):
@@ -7991,7 +8043,7 @@ class TXServer:
             # hier moeglich (nicht in der staticmethod oben).
             if room_name:
                 cleaned = self._strip_own_history_repeat(room_name, cleaned)
-            if cleaned and not cleaned.upper().startswith("SKIP"):
+            if cleaned and not _ist_skip(cleaned):
                 ans = cleaned   # sonst: nicht gemeint / nichts zu sagen
             elif not cleaned:
                 # Modell HAT geantwortet (kein SKIP), die Nachbearbeitung oben

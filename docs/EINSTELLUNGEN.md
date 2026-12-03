@@ -1,6 +1,6 @@
 # Einstellungen – wo steht was, wo wird es geregelt
 
-*Automatisch erzeugt mit `python3 docs/gen_einstellungen.py` (Stand 02.12.2026). Nicht von Hand ändern – Änderungen gehören in den Code bzw. die Admin-Seite, danach Skript neu laufen lassen.*
+*Automatisch erzeugt mit `python3 docs/gen_einstellungen.py` (Stand 03.12.2026). Nicht von Hand ändern – Änderungen gehören in den Code bzw. die Admin-Seite, danach Skript neu laufen lassen.*
 Geheimnisse (Token, Passwörter, API-Schlüssel) stehen hier nie im Klartext.
 
 ## 1. Wo liegt welche Datei
@@ -28,7 +28,7 @@ Zahlen werden beim Speichern auf die Grenzen in `_GRENZEN` gestutzt. Die Admin-S
 
 ## 3. Sprachmodell-Kette (Funk, `voice.bot.provider`)
 
-Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `ausweich_provider` (Mistral) → `ausweich2` (Gemini). Lokale Modelle (`ollama`) laufen auf der GPU-Box. Die Spielwiese hat ein eigenes Modell (`voice.spielwiese.anbieter/modell`) und nutzt **nicht** die Claude-API.
+Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` zuerst die GPU-Box (gemma4) → `ausweich_provider` (Mistral, seit 03.12.2026 leer: die kostenlose Mistral-API endet am 01.01.2027) → `ausweich2_provider` (Gemini). Lokale Modelle (`ollama`) laufen auf der GPU-Box. Die Spielwiese hat ein eigenes Modell (`voice.spielwiese.anbieter/modell`) und nutzt **nicht** die Claude-API.
 
 
 ## 4. Tabellen
@@ -136,7 +136,7 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `auswe
 | `ignorieren` | Liste, 1 Einträge | Robert › KI-Funker › „Nicht reagieren auf“ | Namen/Wörter, die NICHT als Namensruf zählen (Admin › Robert › KI-Funker). |
 | `openrouter_api_key` | (geheim) |  |  |
 | `mistral_api_key` | (geheim) | Robert › KI-Funker › „Mistral API-Key“ |  |
-| `ausweich_provider` | mistral | Robert › KI-Funker › „Ausweich, wenn die GPU-Box nicht antwortet“ | Erste Ausweichstufe, wenn das Hauptmodell ausfällt oder länger als `ausweich_nach_s` braucht. |
+| `ausweich_provider` |  | Robert › KI-Funker › „Ausweich, wenn die GPU-Box nicht antwortet“ | Erste Ausweichstufe, wenn das Hauptmodell ausfällt oder länger als `ausweich_nach_s` braucht. |
 | `mistral_model` | ministral-14b-latest | Robert › KI-Funker › „Mistral-Modell“ | Mistral-Modell der Ausweichstufe. |
 | `ausweich_nach_s` | 10.0 | Robert › KI-Funker › „spätestens nach“ | Nach so vielen Sekunden Wartezeit auf das Hauptmodell parallel die Ausweichstufe fragen. 0 = nur bei Fehler. |
 | `ollama_cloud_api_key` | (geheim) | Robert › KI-Funker › „Ollama-Cloud API-Key“ |  |

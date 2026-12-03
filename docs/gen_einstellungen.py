@@ -184,7 +184,7 @@ Zahlen werden beim Speichern auf die Grenzen in `_GRENZEN` gestutzt. Die Admin-S
 
 ## 3. Sprachmodell-Kette (Funk, `voice.bot.provider`)
 
-Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` → `ausweich_provider` (Mistral) → `ausweich2` (Gemini). Lokale Modelle (`ollama`) laufen auf der GPU-Box. Die Spielwiese hat ein eigenes Modell (`voice.spielwiese.anbieter/modell`) und nutzt **nicht** die Claude-API.
+Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` zuerst die GPU-Box (gemma4) → `ausweich_provider` (Mistral, seit 03.12.2026 leer: die kostenlose Mistral-API endet am 01.01.2027) → `ausweich2_provider` (Gemini). Lokale Modelle (`ollama`) laufen auf der GPU-Box. Die Spielwiese hat ein eigenes Modell (`voice.spielwiese.anbieter/modell`) und nutzt **nicht** die Claude-API.
 
 """
 teile = [kopf, "## 4. Tabellen\n",

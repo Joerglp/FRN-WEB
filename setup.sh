@@ -162,7 +162,7 @@ if [ "$KI_NEU" = 1 ]; then
     titel "2b/7 Sprachmodell für den KI-Funker"
     info "  Womit soll der KI-Funker denken? (Schlüssel landen nur in config/config.json, Rechte 600)"
     info "  1) Claude (Anthropic)      – empfohlen, schnell, Schlüssel nötig"
-    info "  2) Mistral                 – Schlüssel nötig"
+    info "  2) Mistral                 – Schlüssel nötig (kostenlose API endet am 01.01.2027)"
     info "  3) Gemini (Google)         – Schlüssel nötig, es gibt eine kostenlose Stufe"
     info "  4) Eigener Ollama-Server   – Adresse und Modell, kein Schlüssel"
     info "  5) Später im Admin einstellen"
@@ -184,7 +184,7 @@ if [ "$KI_NEU" = 1 ]; then
     KI_AW=""
     if [ -n "$KI_PROV" ]; then
         info "  Ersatz, falls das Modell ausfällt oder zu lange braucht:"
-        info "  1) keiner   2) Mistral   3) Gemini   (Schlüssel dafür trägst du im Admin ein)"
+        info "  1) keiner   2) Mistral (ab 2027 kostenpflichtig)   3) Gemini (kostenlose Stufe)"
         frage KI_AW_AUSW "Auswahl" "1"
         case "$KI_AW_AUSW" in 2) KI_AW=mistral ;; 3) KI_AW=gemini ;; esac
         if [ "$KI_AW" = "$KI_PROV" ]; then KI_AW=""; fi
@@ -202,7 +202,9 @@ if prov == "ollama":
     if modell: b["ollama_model"] = modell
 elif key:
     b[prov + "_api_key"] = key
-if aw:
+if aw == "gemini":
+    b["ausweich2_provider"] = aw      # Gemini ist die zweite Ausweichstufe
+elif aw:
     b["ausweich_provider"] = aw
 json.dump(c, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 PY
