@@ -155,6 +155,55 @@ def _is_prompt_echo(text: str, prompt: str) -> bool:
     return matched_distinctive
 
 
+_EN_FUNKTIONSWOERTER = {"the", "to", "be", "let's", "we'll", "have", "see", "an", "of", "and",
+                        "you", "is", "it", "in", "that", "this", "with", "for", "are", "was"}
+
+
+def _ist_wortsalat(text: str, prompt: str, hotwords: str) -> str:
+    """Grund (str) oder "" -- fuer GERATENE Transkripte (confidence 0).
+
+    Whisper macht aus Rauschen/Datenstoessen Wortsalat: Bruchstuecke aus
+    initial_prompt und hotwords, Zufallswoerter, Englisch, Fremdschrift,
+    Wiederholungen (03.12.2026: "Gängige Ausdrücke, Gingrich, Gingrich ...",
+    "Let's be good.", "O.O.O.O ..."). Greift nur bei confidence 0; echte
+    Saetze mit Fuellwoertern bleiben unberuehrt."""
+    if not text.strip():
+        return ""
+    if any(ord(c) > 0x024F and c.isalpha() or c == "\ufffd" for c in text):
+        return "fremdschrift"
+    if _re.search(r"(?:\b\w\.){6,}", text):
+        return "wiederholung"
+    woerter = [w.strip(".,!?…;:\"'()-").lower() for w in _re.split(r"[\s]+", text.strip())]
+    woerter = [w for w in woerter if w]
+    if not woerter:
+        return ""
+    # Ein Wort mindestens viermal
+    zaehl = {}
+    for w in woerter:
+        if len(w) >= 2:
+            zaehl[w] = zaehl.get(w, 0) + 1
+    if zaehl and max(zaehl.values()) >= 4:
+        return "wiederholung"
+    # Englisch statt Deutsch
+    if sum(1 for w in woerter if w in _EN_FUNKTIONSWOERTER) >= 2 and not any(
+            w in _DE_MARKER_WORDS for w in woerter):
+        return "englisch"
+    # Prompt-/Hotword-Bruchstuecke
+    pt = {t.strip(".,!?…;:").lower() for t in _re.split(r"[\s,]+", prompt + " " + hotwords)}
+    pt = {t for t in pt if len(t) >= 3 and (t not in _CB_JARGON_ALLOWLIST or t == "rapport")}
+    def trifft(w):
+        return len(w) >= 3 and any(w == t or (len(w) >= 5 and len(t) >= 5 and t.startswith(w[:5])) for t in pt)
+    treffer = sum(1 for w in woerter if trifft(w))
+    de = sum(1 for w in woerter if w in _DE_MARKER_WORDS)
+    if de >= 2 and de >= len(woerter) * 0.25:
+        return ""      # sieht nach einem echten deutschen Satz aus
+    if treffer >= 2 and treffer / len(woerter) >= 0.15:
+        return "prompt_salat"
+    if treffer >= 1 and len(woerter) <= 4 and not any(w in _DE_MARKER_WORDS for w in woerter):
+        return "prompt_salat"
+    return ""
+
+
 def _get_whisper_remote_url() -> str:
     """Liest remote_url: zuerst Umgebungsvariable, dann config.json."""
     import os
@@ -1266,6 +1315,15 @@ class TranscriptionPipeline:
                     log.warning("Warte 30s und versuche erneut (Versuch %d/%d) …", fails, MAX_FAILS)
                     await asyncio.sleep(30)
 
+        # Geratener Wortsalat (confidence 0) wird als unbrauchbar markiert und
+        # ohne Text archiviert (03.12.2026, User-Wunsch). Aufnahme bleibt hoerbar.
+        if text.strip() and confidence == 0.0:
+            _ws = _ist_wortsalat(text, _get_whisper_initial_prompt(), _get_whisper_hotwords())
+            if _ws:
+                messwerte["verworfen_text"] = text[:500]
+                messwerte["verworfen_grund"] = "wortsalat:" + _ws
+                log.info("[%s] Wortsalat (%s) -- als unbrauchbar archiviert: %.60s", room, _ws, text)
+                text = ""
         if not text:
             # Haben die Filter etwas aussortiert, war da sehr wohl etwas zu
             # hoeren -- nur unbrauchbar. Solche Durchsagen kommen mit
@@ -1292,7 +1350,7 @@ class TranscriptionPipeline:
                 # laesst sich anhoeren. Wiederholungsmurks ("Beheufe, Beheufe,
                 # Beheufe") und Englisch-Ausrutscher bleiben dagegen stehen:
                 # das ist Whispers echter Versuch am vorhandenen Ton.
-                text = "" if grund in ("prompt_echo", "halluzination", "ausweich_leer") else aussortiert
+                text = "" if (grund in ("prompt_echo", "halluzination", "ausweich_leer") or grund.startswith("wortsalat")) else aussortiert
                 confidence = 0.0
                 log.info("[%s] Unbrauchbares Transkript archiviert (%s): %.80s",
                          room, grund, text)
