@@ -620,7 +620,7 @@ def add_comment(entry_id: int, text: str) -> int | None:
 def get_entry(entry_id: int) -> dict | None:
     with _get_conn() as conn:
         row = conn.execute(
-            "SELECT id, timestamp, room, callsign, text, audio_file, duration_s, audio_clean "
+            "SELECT id, timestamp, room, callsign, text, audio_file, duration_s, audio_clean, sprecher "
             "FROM transmissions WHERE id = ?", (entry_id,)
         ).fetchone()
     if not row:
@@ -628,7 +628,7 @@ def get_entry(entry_id: int) -> dict | None:
     return {"id": row["id"], "timestamp": row["timestamp"], "room": row["room"],
             "callsign": row["callsign"], "text": row["text"],
             "audio_file": row["audio_file"], "duration_s": row["duration_s"],
-            "audio_clean": row["audio_clean"] or ""}
+            "audio_clean": row["audio_clean"] or "", "sprecher": row["sprecher"] or ""}
 
 
 def count_entries_between(room: str, ts_start: float, ts_end: float) -> int:
@@ -656,6 +656,27 @@ def get_previous_entry(room: str, timestamp: float, exclude_id: int) -> dict | N
         return None
     return {"id": row["id"], "timestamp": row["timestamp"], "room": row["room"],
             "callsign": row["callsign"], "duration_s": row["duration_s"]}
+
+
+def get_entries_bis(room: str, timestamp: float, limit: int) -> list[dict]:
+    """Eintraege im Raum bis einschliesslich timestamp, neueste zuerst."""
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, timestamp, callsign, duration_s, audio_file, sprecher FROM transmissions "
+            "WHERE room = ? AND timestamp <= ? ORDER BY timestamp DESC LIMIT ?",
+            (room, timestamp, limit)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_callsign_aus_kette(entry_id: int, callsign: str, sprecher: str) -> bool:
+    """Nachgetragener Name; nur wenn der Eintrag noch keinen hat."""
+    with _get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE transmissions SET callsign = ?, sprecher = ? WHERE id = ? AND callsign = ''",
+            (callsign, sprecher, entry_id)
+        )
+        return cur.rowcount > 0
 
 
 def update_callsign(entry_id: int, callsign: str) -> bool:

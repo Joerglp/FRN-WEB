@@ -986,7 +986,11 @@ function sprecherChip(e) {
   const f = x => (x ?? 0).toFixed(2);
   const zweit = d.zweiter ? ` · 2. ${esc(d.zweiter)} ${f(d.sim2)}` : '';
   let txt, farbe, tip;
-  if (d.ergebnis === 'treffer') {
+  if (d.kette && d.kette.name === e.callsign) {
+    txt = `Stimme aus Kette: ${esc(d.kette.name)} ${f(d.kette.sim)} (${d.kette.teile} Teile)`;
+    farbe = '#6fa8dc';
+    tip = `Nachgetragen: allein nicht sicher, gemeinsam mit den direkt benachbarten Aufnahmen erkannt`;
+  } else if (d.ergebnis === 'treffer') {
     txt = `Stimme ${esc(d.name)} ${f(d.sim)}${zweit}`;
     farbe = '#6fbf8a';
     tip = `Erkannt über die Stimme (Schwelle ${f(d.schwelle)}, Abstand zum Zweiten ${f(d.sim - d.sim2)})`;

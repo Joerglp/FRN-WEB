@@ -11763,6 +11763,111 @@ class TXServer:
         finally:
             self._archive_busy_entries.difference_update(ids)
 
+    async def archive_nachbearbeiten(self, room: str, new_id: int) -> None:
+        """Hook nach dem Archivieren. Erst die Namen aus Ketten (braucht die
+        Einzelstuecke), dann das automatische Kleben."""
+        await self.archive_kette_benennen(room, new_id)
+        await self.archive_auto_kleben(room, new_id)
+
+    @staticmethod
+    def _sprecher_dict(entry: dict) -> dict:
+        try:
+            d = json.loads(entry.get("sprecher") or "")
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
+    def _kette_sammeln(self, rows: list, max_gap: float, max_total: float) -> list:
+        """rows: neueste zuerst, ab dem neuen Eintrag. Liefert die zusammen-
+        haengende Kette (aelteste zuerst) mit gleichem besten Kandidaten:
+        [(entry, name, sicher_allein)]."""
+        bots = [n.lower() for n in self._bot_namen_alle()]
+        kette, gesamt = [], 0.0
+        for e in rows:
+            d = self._sprecher_dict(e)
+            call = (e.get("callsign") or "").strip()
+            # Eintrag ohne Erkennungsdaten, aber mit Namen: schon geklebt
+            name = (d.get("name") or "") if d else call
+            if not name or name.lower() in bots or not e.get("audio_file"):
+                break
+            if call and call != name:          # anders benannt (auch von Hand)
+                break
+            if kette:
+                spaeter, kette_name = kette[-1][0], kette[-1][1]
+                luecke = spaeter["timestamp"] - (e["timestamp"] + (e["duration_s"] or 0.0))
+                if name != kette_name or luecke > max_gap:
+                    break
+            gesamt += e["duration_s"] or 0.0
+            if gesamt > max_total:
+                break
+            sicher = d.get("ergebnis") == "treffer" if d else True
+            kette.append((e, name, sicher))
+        return kette[::-1]
+
+    async def archive_kette_benennen(self, room: str, new_id: int) -> None:
+        """Namen fuer kurze Stuecke nachtragen (04.12.2026): folgen Aufnahmen mit
+        hoechstens max_gap_s Pause und gleichem besten Kandidaten, werden sie
+        gemeinsam erkannt. Streng: mindestens ein Stueck muss allein sicher sein
+        UND das Ganze denselben Namen ergeben (die gemeinsame Erkennung allein
+        "erkannte" auch gemischte Sprecher). Aufnahmen bleiben getrennt, der
+        nachgetragene Name wird in sprecher["kette"] markiert."""
+        cfg = (self.cfg.get("voice", {}) or {}).get("archive_kette", {}) or {}
+        if not cfg.get("enabled", True) or not self._speaker_id_cfg().get("enabled"):
+            return
+        teile_wav, gesamt_wav = [], None
+        try:
+            loop = asyncio.get_running_loop()
+            new = await loop.run_in_executor(None, _archive.get_entry, new_id)
+            if not new:
+                return
+            rows = await loop.run_in_executor(
+                None, _archive.get_entries_bis, room, new["timestamp"], 60)
+            if not rows or rows[0]["id"] != new_id:
+                return
+            kette = self._kette_sammeln(rows, float(cfg.get("max_gap_s", 1.0)),
+                                        float(cfg.get("max_total_s", 90.0)))
+            offen = [e for e, _n, _s in kette if not (e.get("callsign") or "").strip()]
+            if len(kette) < 2 or not offen or not any(s for _e, _n, s in kette):
+                return
+            name = kette[0][1]
+            for e, _n, _s in kette:
+                _entry, wav, err = await self._archive_entry_wav(e["id"])
+                if err:
+                    return
+                teile_wav.append(wav)
+            pcm = b""
+            for wav in teile_wav:
+                with wave.open(wav, "rb") as w:
+                    rate = w.getframerate()
+                    pcm += w.readframes(w.getnframes())
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix="_kette.wav", delete=False) as tf:
+                gesamt_wav = tf.name
+            with wave.open(gesamt_wav, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+                w.writeframes(pcm)
+            erkannt, sim, _schwelle = await self._speaker_identify(gesamt_wav)
+            self._sprecher_details.pop(gesamt_wav, None)
+            if erkannt != name:
+                return
+            for e in offen:
+                d = self._sprecher_dict(e)
+                d["kette"] = {"name": name, "sim": round(sim, 3), "teile": len(kette)}
+                await loop.run_in_executor(
+                    None, _archive.set_callsign_aus_kette, e["id"], name,
+                    json.dumps(d, ensure_ascii=False))
+            log.info("[%s] Archiv: %s aus Kette nachgetragen (%d Teile, %.2f): %s", room, name,
+                     len(kette), sim, ", ".join(f"#{e['id']}" for e in offen))
+        except Exception as e:
+            log.warning("Archiv: Namen aus Kette fehlgeschlagen: %s", e)
+        finally:
+            for p in teile_wav + [gesamt_wav]:
+                if p:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+
     async def archive_auto_kleben(self, room: str, new_id: int) -> None:
         """Klebt einen neuen Archiv-Eintrag automatisch an den vorigen, wenn es
         offensichtlich derselbe Sprecher in einem Zug war: gleiches, bekanntes
@@ -11785,6 +11890,10 @@ class TXServer:
                 return
             call = new["callsign"].strip()
             if (prev["callsign"] or "").strip() != call:
+                return
+            # Namen aus einer Kette sind weniger sicher: getrennt lassen
+            prev_voll = await loop.run_in_executor(None, _archive.get_entry, prev["id"])
+            if any("kette" in self._sprecher_dict(x or {}) for x in (new, prev_voll)):
                 return
             if call.lower() in [n.lower() for n in self._bot_namen_alle()]:
                 return
@@ -15370,7 +15479,7 @@ def main():
             pipeline.on_transcript = server.on_transcript
             pipeline.resolve_callsign = server.bot_archive_callsign
             pipeline.sprecher_info = server.sprecher_info
-            pipeline.on_archived = server.archive_auto_kleben
+            pipeline.on_archived = server.archive_nachbearbeiten
             pipeline.resolve_known_text = server.resolve_known_text
             pipeline.ist_angesprochen = server.bot_angesprochen
             pipeline.debug_trace = server.debug_trace_step
