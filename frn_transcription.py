@@ -188,6 +188,10 @@ def _ist_wortsalat(text: str, prompt: str, hotwords: str) -> str:
     if sum(1 for w in woerter if w in _EN_FUNKTIONSWOERTER) >= 2 and not any(
             w in _DE_MARKER_WORDS for w in woerter):
         return "englisch"
+    # Kurzer Zuruf mit Bot-Namen ("Morgen, Robert!") ist echte Sprache, auch
+    # wenn der Name in den Hotwords steht (Fehlalarm 04.12.2026)
+    if len(woerter) <= 4 and any(w in ("robert", "susi") for w in woerter):
+        return ""
     # Prompt-/Hotword-Bruchstuecke
     pt = {t.strip(".,!?…;:").lower() for t in _re.split(r"[\s,]+", prompt + " " + hotwords)}
     pt = {t for t in pt if len(t) >= 3 and (t not in _CB_JARGON_ALLOWLIST or t == "rapport")}

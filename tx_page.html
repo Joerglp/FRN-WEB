@@ -4582,7 +4582,7 @@ async function loadRobertChats() {
       box.innerHTML = ""; return;
     }
     if (!(d.chats || []).length) { box.innerHTML = "<div style='color:var(--muted)'>keine Gespräche gefunden</div>"; return; }
-    box.innerHTML = d.chats.map(c => renderRobertChat(c, d.name)).join("");
+    box.innerHTML = rbGruppen(d.chats).map(renderRobertChat).join("");
     await loadReplayModelLists();
   } catch(e) {
     showMsg("msg-robert", "Nicht geladen: " + e, "error"); box.innerHTML = "";
@@ -4661,24 +4661,49 @@ function rbZeile(x, farbe) {
     <div class="rb-cmp" style="display:none;margin:4px 0 4px 18px"></div></div>`;
 }
 
-function renderRobertChat(c, name) {
-  const zeit = new Date(c.timestamp * 1000).toLocaleString("de-DE");
+// Antworten im selben Raum, die kurz aufeinander folgen (Robert und Susi im
+// Wechsel), gehoeren in EINE Karte -- sonst stand fast dasselbe Gespraech
+// zweimal untereinander (04.12.2026). chats: neueste zuerst.
+const RB_KARTE_LUECKE_S = 60;
+function rbGruppen(chats) {
+  const gruppen = [], offen = {};
+  chats.forEach(c => {
+    const g = offen[c.room];
+    const aelteste = g && g[g.length - 1];
+    if (aelteste && aelteste.timestamp - (c.timestamp + (c.duration_s || 0)) <= RB_KARTE_LUECKE_S) g.push(c);
+    else gruppen.push(offen[c.room] = [c]);
+  });
+  return gruppen;
+}
+
+function renderRobertChat(gruppe) {
+  const antworten = [...gruppe].sort((a, b) => a.timestamp - b.timestamp);
+  // Antworten mit eigener Aufnahme: deren Archiv-Zeile nicht nochmal als Umfeld
+  const eigene = new Set(antworten.filter(c => c.id && !c.aus_protokoll).map(c => c.id));
+  const umfeld = new Map();
+  antworten.forEach(c => [...(c.vorher || []), ...(c.nachher || [])].forEach(x => {
+    if (!eigene.has(x.id)) umfeld.set(x.id, x);
+  }));
+  const zeilen = [...umfeld.values()].map(x => ({t: x.timestamp, x}))
+    .concat(antworten.map(c => ({t: c.timestamp, x: c, antwort: true})))
+    .sort((a, b) => a.t - b.t);
+  const erste = antworten[0];
+  const zeit = new Date(erste.timestamp * 1000).toLocaleString("de-DE");
+  const nr = antworten.length > 1 ? `${antworten.length} Antworten` : (erste.id ? "#" + erste.id : "ohne Aufnahme");
   return `<div style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px">
-    <div style="color:var(--muted);font-size:.72rem;margin-bottom:6px">${zeit} · ${esc(c.room || "")} · ${c.id ? "#" + c.id : "ohne Aufnahme"}${c.aus_protokoll ? " · aus Roberts Antwort-Protokoll" : ""}</div>
-    ${(c.vorher || []).map(x => rbZeile(x, "var(--text-muted)")).join("")}
-    ${rbZeile(c, "var(--accent)")}
-    ${(c.nachher || []).map(x => rbZeile(x, "var(--text-muted)")).join("")}
-    ${c.id ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <div style="color:var(--muted);font-size:.72rem;margin-bottom:6px">${zeit} · ${esc(erste.room || "")} · ${nr}${antworten.some(c => c.aus_protokoll) ? " · aus Roberts Antwort-Protokoll" : ""}</div>
+    ${zeilen.map(z => rbZeile(z.x, z.antwort ? "var(--accent)" : "var(--text-muted)") +
+      (z.antwort && z.x.id ? `<div style="margin:2px 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <select class="rb-model" style="font-size:.7rem"></select>
       <button class="btn-save" style="padding:2px 8px;font-size:.66rem"
-              data-bot="${esc(c.callsign || "")}"
-              onclick="replayArchive(${c.id}, this)">MODELL ERNEUT FRAGEN</button>
+              data-bot="${esc(z.x.callsign || "")}"
+              onclick="replayArchive(${z.x.id}, this)">MODELL ERNEUT FRAGEN</button>
       <span class="rb-replay" style="font-size:.78rem"></span>
-    </div>` : ""}</div>`;
+    </div>` : "")).join("")}</div>`;
 }
 
 async function replayArchive(id, btn) {
-  const karte = btn.closest("div").parentElement;
+  const karte = btn.parentElement;     // eine Zeile je Antwort
   const out   = karte.querySelector(".rb-replay");
   const wahl = replayAuswahl(karte.querySelector(".rb-model").value);
   out.textContent = "läuft …"; btn.disabled = true;

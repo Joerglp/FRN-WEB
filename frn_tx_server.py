@@ -12357,7 +12357,13 @@ class TXServer:
             for e in self._bot_protokoll_lesen(datum, limit):
                 if raumf and e["room"] != raumf:
                     continue
-                if any(abs(x["timestamp"] - e["ts"]) < 5 and x["room"] == e["room"]
+                # Protokoll-ts liegt VOR der Sprachausgabe, der Archiv-Eintrag
+                # beginnt erst beim Senden (oft > 5 s spaeter): derselbe Bot
+                # irgendwo im Sendefenster ist dieselbe Antwort (04.12.2026).
+                if any(x["room"] == e["room"]
+                       and (abs(x["timestamp"] - e["ts"]) < 5
+                            or (x["callsign"] == (e.get("bot") or name)
+                                and e["ts"] - 2 <= x["timestamp"] <= e["ende"]))
                        for x in eintraege):
                     continue        # steht schon als Archiv-Eintrag drin
                 treffer = conn.execute(
