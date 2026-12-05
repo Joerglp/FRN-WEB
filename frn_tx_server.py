@@ -4048,9 +4048,45 @@ class TXServer:
         bisect.insort(hist, eintrag, key=lambda e: e[0])
         del hist[:-limit]
 
+    # Selbstgespraech des Modells ueber den Prompt (05.12. 06:15 von Susi
+    # gefunkt: "[Kein Funkspruch, sondern Hinweis] Die Aeusserung stammt vom
+    # Sprecher "?", also unbekannt. Ich antworte nur, wenn es passt, ...")
+    _META_SATZ_RE = re.compile(
+        r"kein funkspruch|stammt vom sprecher|sprecher\s*[\"'„“»]\?|"
+        r"^(?:die|diese) (?:äußerung|aeusserung) |^der sprecher (?:ist )?unbekannt|"
+        r"^ich antworte\b.*(?:wenn es passt|in einem satz|locker)", re.I)
+
+    @classmethod
+    def _ohne_meta(cls, text: str) -> str:
+        """Eckige Klammern und vorangestellte Meta-Saetze entfernen; "" wenn
+        sonst nichts uebrig bleibt. Gesprochen wird so etwas nie."""
+        a = re.sub(r"\[[^\]]*(?:\]|$)", " ", text or "")
+        saetze = re.split(r"(?<=[.!?])\s+", a.strip())
+        while saetze and cls._META_SATZ_RE.search(saetze[0].strip()):
+            saetze.pop(0)
+        return re.sub(r"\s{2,}", " ", " ".join(saetze)).strip()
+
+    def _klare_ansprache(self, text: str, triggers: list) -> bool:
+        """Spricht der Spruch den Bot wirklich an? Nur dann wird nach einem SKIP
+        nachgefragt (05.12. 06:08: "Robert hat ihn verlaugt im Flug." -- das
+        richtige SKIP wurde durch den zweiten Versuch ueberstimmt)."""
+        low = (text or "").lower()
+        if "?" in low or self._DU_RE.search(low) or self._KOMMT_SCHLUSS.search(low):
+            return True
+        if re.search(r"\bguten (?:morgen|tag|abend)\b", low):
+            return True
+        namen = "|".join(re.escape(t.lower()) for t in triggers if t.strip())
+        return bool(namen and re.search(
+            rf"\b(?:hallo|moin|morgen|tag|abend|servus|hey|hi|na|qrz|cq)\W+(?:{namen})\b|"
+            rf"\b(?:{namen})\b\s*(?:[,!.:]|$)|"
+            rf"\b(?:{namen})\s+(?:sag|erzähl|komm|bitte|bist|hast|hörst|melde)", low))
+
     def _kopf_filter(self, text: str, hist: list) -> str:
         """Textteil der Anrede-/Echo-Filter aus _bot_reply, fuer den ersten Satz
         des Vorstarts (muss dasselbe Ergebnis liefern wie der Block dort)."""
+        text = self._ohne_meta(text)
+        if not text:
+            return ""
         a = text
         namen = {"Robert", "Susi", "Funker"} | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
         lab = "|".join(re.escape(n) for n in sorted(namen, key=len, reverse=True) if n and n != "?")
@@ -5122,7 +5158,12 @@ class TXServer:
                                           detail="Antwort verworfen (siehe LLM-Schritt) -- nicht gesendet",
                                           final=True)
                     return
-                if vorrang and not nachlegen and not duett_andere:
+                _ruf_text = next((x for t, w, x in hist
+                                  if trigger_ts is not None and abs(t - trigger_ts) < 0.5
+                                  and not w.endswith(" (du)")), "")
+                if (vorrang and not nachlegen and not duett_andere
+                        and self._klare_ansprache(
+                            _ruf_text, list(bot.get("trigger") or []) + [bot.get("name") or "Robert"])):
                     # Beim Namen gerufen, das Modell sagt trotzdem SKIP (30.11. 04:58:
                     # "Robert, hast du gut geschlafen?" blieb unbeantwortet): einmal
                     # nachfragen, mit ausdruecklichem Hinweis.
@@ -5164,6 +5205,14 @@ class TXServer:
                                       detail="Antwort bestand nur aus der Stimmungs-Markierung",
                                       final=True)
                 return
+            _am = self._ohne_meta(answer)
+            if _am != re.sub(r"\s{2,}", " ", answer).strip():
+                log.warning("[%s] KI-Funker: Meta-Text entfernt aus: %.160s", room_name, answer)
+                answer = _am
+                if not answer or _ist_skip(answer):
+                    self.debug_trace_step(room_name, heard_ts, "Ergebnis", "skip",
+                                          detail="Nur Meta-Text -- nicht gesendet", final=True)
+                    return
             gehoert = next((x for t, w, x in hist
                             if trigger_ts is not None and abs(t - trigger_ts) < 0.5
                             and w != f"{name} (du)"), "")
