@@ -1705,7 +1705,7 @@ body { transition: margin .25s ease; }
         <div class="adm-card-title">🧠 Sprachmodell</div>
         <div class="adm-fields wide">
           <div class="form-field"><label>Ollama-Server</label>
-            <input type="text" id="ar-ollama-url" placeholder="http://192.0.0.17:11434"></div>
+            <input type="text" id="ar-ollama-url" placeholder="http://GPU-BOX:11434"></div>
           <div class="form-field"><label>KI-Modell</label>
             <input type="text" id="ar-ollama-model" list="ar-model-list" placeholder="llama3.2:3B">
             <datalist id="ar-model-list"></datalist></div>
@@ -2077,12 +2077,12 @@ body { transition: margin .25s ease; }
           <div class="form-field" style="flex:1 1 300px">
             <label>GPU-Box <span style="color:var(--muted)">— Normalbetrieb</span></label>
             <label style="font-size:.7rem;color:var(--muted);margin-top:2px">Piper
-              <input type="text" id="tts-piper-url" placeholder="http://192.0.0.17:9003/tts"
+              <input type="text" id="tts-piper-url" placeholder="http://GPU-BOX:9003/tts"
                      style="width:100%" onchange="saveTts()" autocomplete="off"></label>
             <label style="font-size:.7rem;color:var(--muted);margin-top:4px">Piper-Stimme
               <select id="tts-remote-voice" style="width:100%" onchange="saveTts()" autocomplete="off"></select></label>
             <label style="font-size:.7rem;color:var(--muted);margin-top:4px">XTTS (geklonte Stimmen)
-              <input type="text" id="tts-xtts-url" placeholder="http://192.0.0.17:9002/tts"
+              <input type="text" id="tts-xtts-url" placeholder="http://GPU-BOX:9002/tts"
                      style="width:100%" onchange="saveTts()" autocomplete="off"></label>
             <label style="font-size:.7rem;color:var(--muted);margin-top:4px">XTTS-Sprecher für Robert
               <select id="tts-xtts-speaker" style="width:100%" onchange="saveTts()" autocomplete="off"></select></label>
@@ -2168,7 +2168,9 @@ body { transition: margin .25s ease; }
       </div>
 
       <div id="bot-sub-modell" class="bot-subtab-content">
-        <div class="form-field" style="flex:2">
+        <div class="adm-hint" style="margin:0 0 8px">Welches Modell zuerst antwortet und wer einspringt, stellst du im Reiter
+          <b>KI-Dienste → Antwort-Kette</b> ein. Hier stehen nur die Einstellungen je Anbieter.</div>
+        <div class="form-field" style="flex:2;display:none">
           <label>KI-Anbieter</label>
           <select id="bot-provider" onchange="updateBotProvider()" autocomplete="off">
             <option value="ollama">Lokal / eigener Server (Ollama)</option>
@@ -2178,7 +2180,7 @@ body { transition: margin .25s ease; }
             <option value="ollama_cloud">Ollama Cloud (USA)</option>
           </select>
         </div>
-        <div class="form-grid prov-ausweich" style="margin-top:8px">
+        <div class="form-grid prov-ausweich" style="margin-top:8px;display:none!important">
           <div class="form-field" style="flex:0 0 260px">
             <label>Ausweich, wenn die GPU-Box nicht antwortet</label>
             <select id="bot-ausweich" onchange="updateBotProvider()" autocomplete="off">
@@ -2285,7 +2287,6 @@ body { transition: margin .25s ease; }
         <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
           <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="bot-anthropic-cache"> Prompt-Cache (schnellerer erster Token, billigere Eingabe)</label><br>
           <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="bot-anthropic-stream"> Vorstart: sofort sprechen, sobald der erste Satz fertig ist (spart ca. 0,5 s; bei Problemen ausschalten)</label><br>
-          Bei Claude hängen die GPU-Box und die Ausweich-Anbieter hinten dran (Reihenfolge siehe KI-Dienste).
         </div>
       </div>
       <div class="prov-mistral">
@@ -2546,7 +2547,7 @@ body { transition: margin .25s ease; }
         <div class="adm-fields wide">
           <div class="form-field">
             <label>Whisper-Server <small>leer = lokal auf dem Pi (langsam)</small></label>
-            <input type="text" id="wh-url" placeholder="http://192.0.0.17:9001/transcribe" autocomplete="off">
+            <input type="text" id="wh-url" placeholder="http://GPU-BOX:9001/transcribe" autocomplete="off">
           </div>
         </div>
         <div class="form-field" style="margin-top:12px">
@@ -2596,7 +2597,7 @@ body { transition: margin .25s ease; }
         <div class="adm-fields wide">
           <div class="form-field">
             <label>Adresse des Entrausch-Dienstes</label>
-            <input type="text" id="dn-url" maxlength="300" autocomplete="off" placeholder="http://192.0.0.17:9007/denoise">
+            <input type="text" id="dn-url" maxlength="300" autocomplete="off" placeholder="http://GPU-BOX:9007/denoise">
           </div>
         </div>
       </div>
@@ -2715,10 +2716,61 @@ body { transition: margin .25s ease; }
         <div id="ki-anbieter"></div>
       </div>
       <div class="adm-card">
+        <div class="adm-card-title">🔗 Antwort-Kette Robert &amp; Susi</div>
+        <div class="adm-card-sub">Wer antwortet zuerst, wer springt ein? Die Stufen werden von oben nach unten
+          versucht, jede mit eigenem Modell. „Wartet höchstens“ = nach so vielen Sekunden ohne Antwort geht es zur
+          nächsten Stufe weiter (0 = bis Antwort oder Fehler; bei der letzten Stufe ohne Bedeutung). Gilt nur für den
+          echten Funk, die Spielwiese hat ihren eigenen Anbieter.</div>
+        <div id="ki-kette-ed"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+          <button type="button" class="btn-save" style="padding:4px 10px" onclick="kiKetteStufe()">+ Stufe</button>
+          <button type="button" class="btn-save" style="padding:4px 14px" onclick="kiKetteSpeichern()">Kette speichern</button>
+          <span id="ki-kette-st" class="adm-hint" style="margin:0"></span>
+        </div>
+      </div>
+      <div class="adm-card">
         <div class="adm-card-title">🧩 Aufgaben &amp; Zuweisung</div>
         <div class="adm-card-sub">Welcher Dienst was erledigt. Graue Zeilen sind fest verdrahtet und nur zur Übersicht.</div>
         <div id="ki-aufgaben"></div>
         <div id="ki-stand" class="adm-hint"></div>
+      </div>
+    </div>
+
+    <div id="admin-tab-gpubox" class="admin-tab-content">
+      <div class="admin-section-title">GPU-Box einrichten</div>
+      <div class="adm-card">
+        <div class="adm-card-title">1 · Box und Zugang</div>
+        <div class="adm-card-sub">Die KI-Dienste (Spracherkennung, Stimme, Sprecher, Sprachmodell) laufen auf einem eigenen Rechner,
+          hier „GPU-Box“. Die Adresse wird aus den URLs unten abgeleitet; nur wenn sie abweicht, hier eintragen.
+          Der ssh-Benutzer wird für Dienste- und GPU-Anzeige auf „Dienste &amp; Geräte“ gebraucht (Schlüssel-Anmeldung, kein Passwort).</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="adm-hint" style="margin:0">Adresse <input type="text" id="gb-host" style="width:200px" autocomplete="off"></label>
+          <label class="adm-hint" style="margin:0">ssh-Benutzer <input type="text" id="gb-user" style="width:140px" autocomplete="off"></label>
+          <button type="button" class="btn-save" style="padding:4px 12px" onclick="gpuBoxHost()">Speichern</button>
+          <span id="gb-host-st" class="adm-hint" style="margin:0"></span>
+        </div>
+      </div>
+      <div class="adm-card">
+        <div class="adm-card-title">2 · Dienste auf der Box</div>
+        <div class="adm-card-sub">Jeder Dienst ist optional und wird einzeln eingebunden: Adresse in der Konfiguration eintragen
+          (Reiter in Klammern), dann „Prüfen“. Die Programme liegen im Repo unter <code>gpubox/</code>, die Anleitung zum Einspielen
+          steht in <code>gpubox/README.md</code>. Eine Basis-Installation braucht nichts davon.</div>
+        <div id="gb-dienste"></div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn-save" style="padding:4px 12px" onclick="gpuBoxAlle()">Alle prüfen</button>
+          <button type="button" class="btn-save" style="padding:4px 12px" onclick="gpuBoxListe()">Eingetragene Dienste in „Dienste &amp; Geräte“ übernehmen</button>
+          <span id="gb-st" class="adm-hint" style="margin:0"></span>
+        </div>
+      </div>
+      <div class="adm-card">
+        <div class="adm-card-title">3 · Ablauf bei einer neuen Box</div>
+        <ol class="adm-hint" style="line-height:1.6;margin:0;padding-left:20px">
+          <li>Dienst aus <code>gpubox/</code> auf die Box kopieren und starten (Start-Art steht in der Tabelle).</li>
+          <li>Auf der Box prüfen: <code>curl localhost:PORT/health</code>.</li>
+          <li>Hier die Adresse eintragen (z. B. <code>http://BOX:9001/transcribe</code>) und „Prüfen“.</li>
+          <li>Mit „Eingetragene Dienste übernehmen“ erscheinen sie auf „Dienste &amp; Geräte“.</li>
+          <li>Die Funktion einschalten (Transkription, Sprachausgabe, Sprecher-Erkennung, KI-Funker).</li>
+        </ol>
       </div>
     </div>
 
@@ -2859,6 +2911,7 @@ async function loadUIConfig() {
     // Sprach-Funktion (eigene Stimme) — Ein/Aus über config.json voice.enabled.
     // Sichtbarkeit wird in showTxPanel() final gesetzt; hier nur Flag merken.
     window._voiceEnabled = !!cfg.voice_enabled;
+    window._features = cfg.features || null;
   } catch(e) {
     // fallback: static cards already in HTML (none here, but graceful)
     console.warn("Could not load UI config:", e);
@@ -4773,13 +4826,24 @@ const ADMIN_GROUPS = [
   {id: "zugang", icon: "👥", label: "Zugang",    tabs: [["users", "Benutzer"], ["rooms", "Räume"], ["konten", "FRN-Konten"], ["server", "FRN-Server"], ["crosslink", "Crosslink"]]},
   {id: "robert", icon: "🤖", label: "Robert",    tabs: [["bot", "KI-Funker"], ["robert", "Gespräche analysieren"], ["prompt", "Kompletter Prompt"], ["autoreply", "Namens-Antwort"], ["spielwiese", "Spielwiese"]]},
   {id: "audio",  icon: "🎙", label: "Funk & Audio", tabs: [["audio", "Transkription & Archiv"], ["sprecher", "Sprecher-Erkennung"]]},
-  {id: "system", icon: "🛠", label: "System",    tabs: [["ki", "KI-Dienste"], ["dienste", "Dienste & Geräte"], ["status", "Räume & Verbindungen"], ["debug", "Ablaufverfolgung"], ["gdebug", "Gesprächs-Debug"]]},
+  {id: "system", icon: "🛠", label: "System",    tabs: [["ki", "KI-Dienste"], ["gpubox", "GPU-Box"], ["dienste", "Dienste & Geräte"], ["status", "Räume & Verbindungen"], ["debug", "Ablaufverfolgung"], ["gdebug", "Gesprächs-Debug"]]},
 ];
+
+// Basis-Installation ohne KI: KI-Reiter ausblenden (window._features kommt aus /api/config)
+function adminGruppen() {
+  const f = window._features;
+  if (!f) return ADMIN_GROUPS;
+  const aus = new Set();
+  if (!f.ki) ["bot", "robert", "prompt", "autoreply", "spielwiese", "ki", "gpubox", "debug", "gdebug"].forEach(x => aus.add(x));
+  if (!f.sprecher) aus.add("sprecher");
+  if (!f.dienste) aus.add("dienste");
+  return ADMIN_GROUPS.map(g => ({...g, tabs: g.tabs.filter(t => !aus.has(t[0]))})).filter(g => g.tabs.length);
+}
 
 function adminNavBauen() {
   const gbox = document.getElementById("admin-groups");
   if (!gbox || gbox.childElementCount) return;
-  gbox.innerHTML = ADMIN_GROUPS.map(g =>
+  gbox.innerHTML = adminGruppen().map(g =>
     `<button class="admin-group" data-group="${g.id}" onclick="showAdminTab('${g.tabs[0][0]}')">` +
     `<span class="ag-icon">${g.icon}</span><span class="ag-label">${esc(g.label)}</span></button>`).join("");
 }
@@ -4792,7 +4856,7 @@ function statusSeiteLaden(neu) {
 
 function showAdminTab(name) {
   adminNavBauen();
-  const grp = ADMIN_GROUPS.find(g => g.tabs.some(t => t[0] === name)) || ADMIN_GROUPS[0];
+  const grp = adminGruppen().find(g => g.tabs.some(t => t[0] === name)) || adminGruppen()[0];
   document.querySelectorAll(".admin-group").forEach(b =>
     b.classList.toggle("active", b.dataset.group === grp.id));
   const tbox = document.getElementById("admin-tabs");
@@ -4809,6 +4873,7 @@ function showAdminTab(name) {
     if (name === "status")    loadStatus();
     if (name === "dienste")   statusSeiteLaden(false);
     if (name === "ki")        kiLaden();
+    if (name === "gpubox")    gpuBoxLaden();
     if (name === "rooms")     loadRooms();
     if (name === "konten")    kontenLaden();
     if (name === "spielwiese") { spielLaden(); plaeneLaden(); }
@@ -5419,16 +5484,9 @@ async function testAutoReply() {
 
 // ── KI-Funker Admin ─────────────────────────────────────────────────────────
 function updateBotProvider() {
-  const p = document.getElementById("bot-provider").value;
-  document.querySelectorAll(".prov-ollama").forEach(e => e.style.display = p === "ollama" ? "" : "none");
-  document.querySelectorAll(".prov-gemini").forEach(e => e.style.display = (p === "gemini" || (p === "ollama" && document.getElementById("bot-ausweich2").value === "gemini")) ? "" : "none");
-  // Mistral-Felder auch zeigen, wenn Mistral nur als Ausweich dient
-  const aw = document.getElementById("bot-ausweich").value === "mistral";
-  document.querySelectorAll(".prov-anthropic").forEach(e => e.style.display = p === "anthropic" ? "" : "none");
-  document.querySelectorAll(".prov-mistral").forEach(e => e.style.display = (p === "mistral" || (p === "ollama" && aw)) ? "" : "none");
-  document.querySelectorAll(".prov-ausweich").forEach(e => e.style.display = p === "ollama" ? "" : "none");
-  const aw2 = document.getElementById("bot-ausweich2").value === "ollama_cloud";
-  document.querySelectorAll(".prov-cloud").forEach(e => e.style.display = (p === "ollama_cloud" || (p === "ollama" && aw2)) ? "" : "none");
+  // Alle Anbieter-Felder immer zeigen: die Reihenfolge steht in der Antwort-Kette (KI-Dienste)
+  ["ollama", "gemini", "anthropic", "mistral", "cloud"].forEach(n =>
+    document.querySelectorAll(".prov-" + n).forEach(e => e.style.display = ""));
 }
 
 async function loadBotAdmin() {
@@ -6257,6 +6315,12 @@ async function kiLaden(d) {
       if (!r.ok || d.error) { st.textContent = "nicht geladen: " + (d.error || r.status); return; }
     }
     kiDaten = d;
+    if (d.antwort_kette) {
+      kiKetteAnb = d.antwort_kette.anbieter;
+      kiKette = d.antwort_kette.stufen.map(x => ({...x}));
+      kiKetteZeigen();
+      document.getElementById("ki-kette-st").textContent = d.antwort_kette.gespeichert ? "" : "noch aus den alten Einstellungen abgeleitet, erst „Kette speichern“ macht sie fest";
+    }
     kiKostenZeigen(d.kosten);
     kiZusatzZeigen(d.prompt_zusatz);
     document.getElementById("ki-kette").innerHTML = (d.kette || []).map(k => `
@@ -6298,6 +6362,127 @@ async function kiLaden(d) {
         </div>`;
     }).join("");
   } catch(e) { st.textContent = "nicht geladen: " + e; }
+}
+
+// ── GPU-Box einrichten ───────────────────────────────────────────────────
+const GB_ORT = {"whisper.remote_url": "Transkription & Archiv", "voice.xtts_url": "Sprachausgabe", "voice.piper_url": "Sprachausgabe",
+  "voice.speaker_id.server_url": "Sprecher-Erkennung", "voice.archive_denoise.url": "Transkription & Archiv", "voice.bot.ollama_url": "KI-Funker → Modell"};
+async function gpuBoxLaden(d) {
+  const st = document.getElementById("gb-st");
+  try {
+    if (!d) d = await (await adminFetch("/api/admin/gpubox")).json();
+    if (d.error) { st.textContent = "nicht geladen: " + d.error; return; }
+    if (document.activeElement?.id !== "gb-host") document.getElementById("gb-host").value = d.host_fest || "";
+    document.getElementById("gb-host").placeholder = d.host || "(keine erkannt)";
+    if (document.activeElement?.id !== "gb-user") document.getElementById("gb-user").value = d.ssh_user || "";
+    document.getElementById("gb-dienste").innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:.85rem">
+      <tr style="text-align:left"><th>Dienst</th><th>Port</th><th>Eingetragene Adresse</th><th>Programm · Start</th><th></th></tr>` +
+      d.dienste.map(x => `<tr style="border-top:1px solid rgba(42,63,95,.5);vertical-align:top">
+        <td style="padding:6px 8px 6px 0"><b>${esc(x.name)}</b><div class="adm-hint" style="margin:0">${esc(x.wofuer)}</div></td>
+        <td>${x.port}</td>
+        <td>${x.url ? `<code>${esc(x.url)}</code>` : `<span class="adm-hint" style="margin:0">nicht eingetragen</span>`}
+          <div class="adm-hint" style="margin:0">Feld <code>${esc(x.schluessel)}</code> (${esc(GB_ORT[x.schluessel] || "")})${x.in_liste ? " · auf „Dienste &amp; Geräte“" : ""}</div></td>
+        <td><code>${esc(x.datei)}</code><div class="adm-hint" style="margin:0">${esc(x.start)}</div></td>
+        <td style="white-space:nowrap"><button type="button" class="btn-save" style="padding:3px 8px" onclick="gpuBoxPruefen(${x.port})">Prüfen</button>
+          <span id="gb-pr-${x.port}" class="adm-hint" style="margin:0 0 0 6px"></span></td></tr>`).join("") + "</table>";
+  } catch(e) { st.textContent = "nicht geladen: " + e; }
+}
+async function gpuBoxPruefen(port) {
+  const el = document.getElementById("gb-pr-" + port);
+  el.textContent = "⏳"; el.style.color = "";
+  try {
+    const d = await kiPostGb({pruefen: port});
+    el.textContent = (d.ok ? "✓ " : "✗ ") + (d.text || "");
+    el.style.color = d.ok ? "var(--green2, #4caf50)" : "#f0b429";
+  } catch(e) { el.textContent = "✗ " + e.message; el.style.color = "#f0b429"; }
+}
+function gpuBoxAlle() { document.querySelectorAll("[id^=gb-pr-]").forEach(e => gpuBoxPruefen(Number(e.id.slice(6)))); }
+async function kiPostGb(body) {
+  const r = await adminFetch("/api/admin/gpubox", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok || d.error) throw new Error(d.error || r.status);
+  return d;
+}
+async function gpuBoxHost() {
+  const st = document.getElementById("gb-host-st");
+  try {
+    const d = await kiPostGb({host: document.getElementById("gb-host").value, ssh_user: document.getElementById("gb-user").value});
+    st.textContent = "gespeichert"; gpuBoxLaden(d);
+  } catch(e) { st.textContent = "Fehler: " + e.message; }
+}
+async function gpuBoxListe() {
+  const st = document.getElementById("gb-st");
+  try { const d = await kiPostGb({liste_uebernehmen: true}); st.textContent = "übernommen"; gpuBoxLaden(d); }
+  catch(e) { st.textContent = "Fehler: " + e.message; }
+}
+
+let kiKette = [];
+let kiKetteAnb = [];
+function kiKetteZeigen() {
+  const el = document.getElementById("ki-kette-ed");
+  if (!el) return;
+  const anbName = a => (kiKetteAnb.find(x => x.id === a) || {}).name || a;
+  el.innerHTML = kiKette.map((st, i) => `
+    <div style="display:grid;grid-template-columns:28px minmax(130px,1fr) minmax(150px,2fr) auto auto;gap:8px;align-items:center;padding:7px 0;border-top:1px solid rgba(42,63,95,.5)">
+      <b style="text-align:center">${i + 1}</b>
+      <select onchange="kiKetteAendern(${i},'anbieter',this.value)">${kiKetteAnb.map(a =>
+        `<option value="${a.id}"${a.id === st.anbieter ? " selected" : ""}>${esc(a.name)}${a.bereit ? "" : " (kein Schlüssel)"}</option>`).join("")}</select>
+      <input type="text" value="${esc(st.modell || "")}" placeholder="${esc((kiKetteAnb.find(x => x.id === st.anbieter) || {}).standard || "Modell")}"
+             onchange="kiKetteAendern(${i},'modell',this.value)" autocomplete="off">
+      <label class="adm-hint" style="margin:0;white-space:nowrap">wartet höchstens <input type="number" value="${st.nach_s || 0}" min="0" max="180"
+             style="width:60px" onchange="kiKetteAendern(${i},'nach_s',this.value)"> s</label>
+      <span style="white-space:nowrap">
+        <button type="button" class="btn-save" style="padding:3px 8px" title="nach oben" onclick="kiKetteBewegen(${i},-1)"${i === 0 ? " disabled" : ""}>↑</button>
+        <button type="button" class="btn-save" style="padding:3px 8px" title="nach unten" onclick="kiKetteBewegen(${i},1)"${i === kiKette.length - 1 ? " disabled" : ""}>↓</button>
+        <button type="button" class="btn-save" style="padding:3px 8px" title="Stufe testen" onclick="kiKetteTesten(${i})">Test</button>
+        <button type="button" class="btn-save" style="padding:3px 8px" title="Stufe entfernen" onclick="kiKetteWeg(${i})"${kiKette.length < 2 ? " disabled" : ""}>✕</button>
+      </span>
+      <div id="ki-kt-${i}" class="adm-hint" style="grid-column:2 / -1;margin:0"></div>
+    </div>`).join("");
+}
+function kiKetteAendern(i, feld, wert) {
+  if (feld === "nach_s") wert = Number(wert || 0);
+  else wert = String(wert).trim();
+  kiKette[i][feld] = wert;
+  if (feld === "anbieter") { kiKette[i].modell = (kiKetteAnb.find(x => x.id === wert) || {}).standard || ""; kiKetteZeigen(); }
+  document.getElementById("ki-kette-st").textContent = "geändert, noch nicht gespeichert";
+}
+function kiKetteBewegen(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= kiKette.length) return;
+  [kiKette[i], kiKette[j]] = [kiKette[j], kiKette[i]];
+  kiKetteZeigen();
+  document.getElementById("ki-kette-st").textContent = "geändert, noch nicht gespeichert";
+}
+function kiKetteWeg(i) {
+  if (kiKette.length < 2) return;
+  kiKette.splice(i, 1); kiKetteZeigen();
+  document.getElementById("ki-kette-st").textContent = "geändert, noch nicht gespeichert";
+}
+function kiKetteStufe() {
+  if (kiKette.length >= 8) return;
+  const frei = kiKetteAnb.find(a => a.bereit && !kiKette.some(k => k.anbieter === a.id)) || kiKetteAnb[0];
+  kiKette.push({anbieter: frei.id, modell: frei.standard || "", nach_s: 0});
+  kiKetteZeigen();
+  document.getElementById("ki-kette-st").textContent = "geändert, noch nicht gespeichert";
+}
+async function kiKetteTesten(i) {
+  const el = document.getElementById("ki-kt-" + i), st = kiKette[i];
+  el.textContent = "⏳ läuft …"; el.style.color = "";
+  try {
+    const d = await kiPost({testen: "kette_stufe", anbieter: st.anbieter, modell: st.modell});
+    el.textContent = (d.ok ? "✓ " : "✗ ") + (d.text || "");
+    el.style.color = d.ok ? "var(--green2, #4caf50)" : "#f0b429";
+  } catch(e) { el.textContent = "✗ " + e.message; el.style.color = "#f0b429"; }
+}
+async function kiKetteSpeichern() {
+  const st = document.getElementById("ki-kette-st");
+  st.textContent = "…";
+  try {
+    const d = await kiPost({kette: kiKette});
+    kiLaden(d);
+    document.getElementById("ki-kette-st").textContent = "Gespeichert, gilt ab der nächsten Antwort.";
+  } catch(e) { st.textContent = "Fehler: " + e.message; }
 }
 
 function kiTestKnopf(id) {

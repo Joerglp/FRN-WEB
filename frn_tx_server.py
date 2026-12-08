@@ -1636,7 +1636,7 @@ class TXServer:
 
     # Lokales Piper als Rueckfallebene (2026-09-16, User-Wunsch "falls remote
     # mal ausfaellt"). Die Sprachausgabe laeuft normal ueber die GPU-Box
-    # (voice.remote_url -> 192.0.0.17). Faellt die aus, schwieg Robert bisher
+    # (voice.remote_url -> GPU-Box). Faellt die aus, schwieg Robert bisher
     # komplett. Auf dem Pi laeuft aber ein Piper-Dienst (Container piper-mqtt)
     # mit exakt derselben Stimme de_DE-thorsten-high -- allerdings ueber das
     # Wyoming-Protokoll (TCP: JSON-Kopfzeile + Datenblock fester Laenge),
@@ -2330,7 +2330,7 @@ class TXServer:
         """Kurzen Antwortvorschlag von Ollama holen (keep_alive=0 → GPU
         wird nach der Generierung sofort wieder freigegeben)."""
         ar    = self.cfg.get("voice", {}).get("auto_reply", {})
-        url   = (ar.get("ollama_url", "http://192.0.0.17:11434")).rstrip("/")
+        url   = (ar.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
         model = ar.get("ollama_model", "llama3.2:3B")
         persona = (persona or ar.get("persona") or
                    "Du bist Jörg, ein CB-Funker aus Eickelborn (Kanal 74).").strip()
@@ -3191,7 +3191,7 @@ class TXServer:
         (im Speicher, ohne temporaere Datei -- fuer die Fenster-Analyse in
         _find_speaker_split). None bei Fehler/nicht erreichbar."""
         cfg = self._speaker_id_cfg()
-        url = (cfg.get("server_url") or "http://192.0.0.17:9005/embed").strip()
+        url = (cfg.get("server_url") or "http://127.0.0.1:9005/embed").strip()
         try:
             timeout = aiohttp.ClientTimeout(total=15)
             async with aiohttp.ClientSession(timeout=timeout) as sess:
@@ -4454,39 +4454,44 @@ class TXServer:
     # Alle Dienste auf einen Blick: Pi (systemd, Docker, HTTP) und GPU-Box
     # (HTTP-Health, systemd + GPU per ssh). Anlass: am 28.09. war Whisper von
     # 09:02 bis 18:04 aus, ohne dass es jemand bemerkte.
-    _STATUS_PI_UNITS = [("frn-server", "FRN-Server (Java)"),
-                        ("frn-stream@eickelborn", "Stream Eickelborn-Freenet"),
-                        ("frn-stream@eickelborn_ch74", "Stream Eickelborn-CH74"),
-                        ("frn-stream@quasel", "Stream Quasel-Ecke"),
-                        ("frn-stream@ki_raum", "Stream KI-Raum"),
-                        ("icecast2", "Icecast (Audio-Streams)"),
-                        ("docker", "Docker")]
-    _STATUS_PI_DOCKER = [("searxng", "SearXNG (Websuche)"),
-                         ("searxng-valkey", "SearXNG-Cache"),
-                         ("frn-piper", "Piper lokal (Ersatzstimme)"),
-                         ("mosquitto", "MQTT-Broker")]
-    _STATUS_BOX_HTTP = [(9001, "/health", "Whisper (Spracherkennung)"),
-                        (11439, "/api/ps", "Sprachmodell (llama.cpp)"),
-                        (9002, "/health", "XTTS (Robert-Stimme)"),
-                        (9003, "/health", "Piper (Box)"),
-                        (9005, "/health", "ECAPA (Sprecher-Erkennung)")]
-    # ollama-buv ist im llama.cpp-Betrieb absichtlich aus -> "aus" statt Fehler
-    _STATUS_BOX_UNITS = [("llama-buv", "llama.cpp", True),
-                         ("whisper-api", "Whisper", True),
-                         ("voice-api", "XTTS", True),
-                         ("piper-api", "Piper", True),
-                         ("a2000-priority-guard", "Adapter/Guard", True),
-                         ("ollama-buv", "Ollama", False)]
+    # Welche Dienste auf "Dienste & Geraete" erscheinen, steht in config.json unter
+    # "status" (so passt die Seite zu jeder Installation; ohne Eintrag bleibt die
+    # jeweilige Liste leer):
+    #   pi_units   [[systemd-Dienst, Anzeigename], ...]
+    #   pi_docker  [[Container, Anzeigename], ...]
+    #   pi_http    [[Anzeigename, URL], ...]
+    #   box_http   [[Port, Pfad, Anzeigename], ...]   (auf der GPU-Box)
+    #   box_units  [[systemd-Dienst, Anzeigename, Pflicht(true/false)], ...]
+    #   box_ssh_user  Benutzer fuer ssh auf die Box (Standard administrator)
+    #   box_host   Adresse der Box (sonst aus den URLs von Whisper/XTTS/Modell)
+    def _status_cfg(self) -> dict:
+        c = self.cfg.get("status") or {}
+
+        def liste(k, n):
+            out = []
+            for x in c.get(k) or []:
+                if isinstance(x, (list, tuple)) and len(x) >= n:
+                    out.append(tuple(x[:3] if k == "box_units" else x[:n]))
+            return out
+        return {"pi_units": liste("pi_units", 2), "pi_docker": liste("pi_docker", 2),
+                "pi_http": liste("pi_http", 2), "box_http": [(int(x[0]), x[1], x[2]) for x in liste("box_http", 3)],
+                "box_units": [(x[0], x[1], bool(x[2]) if len(x) > 2 else True) for x in liste("box_units", 2)],
+                "box_ssh_user": str(c.get("box_ssh_user") or "administrator"),
+                "box_host": str(c.get("box_host") or "").strip()}
 
     def _status_box_host(self) -> str:
+        """Adresse der GPU-Box; "" wenn keine eingestellt ist (dann entfallen die Box-Zeilen)."""
         from urllib.parse import urlparse
+        h = self._status_cfg()["box_host"]
+        if h:
+            return h
         v = self.cfg.get("voice", {})
         for u in (v.get("xtts_url"), (v.get("bot") or {}).get("ollama_url"),
                   (self.cfg.get("whisper") or {}).get("remote_url")):
             h = urlparse(u or "").hostname
             if h and h not in ("127.0.0.1", "localhost"):
                 return h
-        return "192.0.0.17"
+        return ""
 
     @staticmethod
     async def _status_cmd(*cmd, timeout: float = 6.0) -> tuple[int, str]:
@@ -4503,6 +4508,86 @@ class TXServer:
             return -1, "Zeitüberschreitung"
         except Exception as e:
             return -1, str(e)
+
+    # Katalog der GPU-Box-Dienste fuer den Admin-Reiter "GPU-Box" (Stand gpubox/README.md):
+    # (Port, Gesundheitspfad, Name, wofuer, Config-Schluessel (Punktpfad), URL-Endung, Datei im Repo, Start auf der Box)
+    _GPUBOX_KATALOG = [
+        (9001, "/health", "Whisper", "Transkription der Funksprüche", "whisper.remote_url", "/transcribe",
+         "whisper_server.py", "systemd whisper-api"),
+        (9002, "/health", "XTTS", "Sprachausgabe in geklonter Stimme", "voice.xtts_url", "/tts",
+         "voice_server.py", "systemd voice-api"),
+        (9003, "/health", "Piper", "Ersatzstimme der Sprachausgabe", "voice.piper_url", "/tts",
+         "piper_server.py", "systemd piper-api"),
+        (9005, "/health", "ECAPA", "Sprecher-Erkennung", "voice.speaker_id.server_url", "/embed",
+         "ecapa_server.py", "Cron-Watchdog ecapa_watchdog.sh"),
+        (9007, "/health", "Rauschfilter", "Anhörfassung im Archiv", "voice.archive_denoise.url", "/denoise",
+         "denoise_server.py", "Cron @reboot"),
+        (11439, "/api/ps", "Sprachmodell", "KI-Funker-Nebenaufgaben, Ausweich (Ollama-kompatibel)", "voice.bot.ollama_url", "",
+         "llama_bridge.py", "systemd llama-buv + llama-bridge"),
+    ]
+
+    def _gpubox_daten(self) -> dict:
+        def hole(pfad):
+            d = self.cfg
+            for k in pfad.split("."):
+                d = d.get(k) if isinstance(d, dict) else None
+            return (d or "") if isinstance(d, str) else ""
+        sc = self._status_cfg()
+        dienste = []
+        for port, hp, name, wofuer, schl, endung, datei, start in self._GPUBOX_KATALOG:
+            dienste.append({"port": port, "pfad": hp, "name": name, "wofuer": wofuer, "schluessel": schl,
+                            "url": hole(schl), "endung": endung, "datei": "gpubox/" + datei, "start": start,
+                            "in_liste": any(x[0] == port for x in sc["box_http"])})
+        return {"host": self._status_box_host(), "host_fest": sc["box_host"], "ssh_user": sc["box_ssh_user"],
+                "dienste": dienste}
+
+    async def handle_admin_gpubox(self, request):
+        """GET: Katalog + eingetragene Adressen. POST {pruefen: port} | {host, ssh_user} |
+        {liste_uebernehmen: true} (Box-Ports/-Dienste in "status" eintragen)."""
+        _, err = await self._require_admin(request)
+        if err:
+            return err
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                assert isinstance(body, dict)
+            except Exception:
+                return web.json_response({"error": "bad request"}, status=400)
+            if body.get("pruefen"):
+                eintrag = next((x for x in self._gpubox_daten()["dienste"] if x["port"] == int(body["pruefen"])), None)
+                if not eintrag:
+                    return web.json_response({"error": "unbekannter Dienst"}, status=400)
+                if not eintrag["url"]:
+                    return web.json_response({"ok": False, "text": "keine Adresse eingetragen"})
+                from urllib.parse import urlparse
+                u = urlparse(eintrag["url"])
+                ok, dt, b = await self._status_http(f"{u.scheme}://{u.netloc}{eintrag['pfad']}")
+                return web.json_response({"ok": ok, "text": (f"antwortet in {dt * 1000:.0f} ms" if ok else str(b))})
+            if "host" in body or "ssh_user" in body:
+                host = str(body.get("host") or "").strip()[:200]
+                user = str(body.get("ssh_user") or "").strip()[:60]
+                if host and not re.fullmatch(r"[A-Za-z0-9_.:\-]+", host) or user and not re.fullmatch(r"[A-Za-z0-9_.\-]+", user):
+                    return web.json_response({"error": "ungültige Zeichen"}, status=400)
+
+                def aendern(c: dict) -> None:
+                    st = c.setdefault("status", {})
+                    st["box_host"] = host
+                    if user:
+                        st["box_ssh_user"] = user
+            elif body.get("liste_uebernehmen"):
+                d = self._gpubox_daten()
+                neu = [[x["port"], x["pfad"], x["name"]] for x in d["dienste"] if x["url"]]
+
+                def aendern(c: dict) -> None:
+                    c.setdefault("status", {})["box_http"] = neu
+            else:
+                return web.json_response({"error": "nichts zu tun"}, status=400)
+            aendern(self.cfg)
+            fehler = self._cfg_ganz_auf_platte(aendern)
+            if fehler:
+                return web.json_response({"error": fehler}, status=500)
+            log.info("GPU-Box: Einstellungen geändert (%s)", ", ".join(k for k in body))
+        return web.json_response(self._gpubox_daten())
 
     async def _status_http(self, url: str, timeout: float = 4.0) -> tuple[bool, float, dict | str]:
         t0 = time.time()
@@ -4538,27 +4623,32 @@ class TXServer:
         if err:
             return err
         box = self._status_box_host()
+        sc = self._status_cfg()
 
         async def pi_units():
+            if not sc["pi_units"]:
+                return []
             rc, out = await self._status_cmd(
-                "systemctl", "is-active", *[u for u, _ in self._STATUS_PI_UNITS])
+                "systemctl", "is-active", *[u for u, _ in sc["pi_units"]])
             zust = out.splitlines()
             return [{"name": n, "id": u, "status": "ok" if z == "active" else "fehler",
                      "detail": z}
-                    for (u, n), z in zip(self._STATUS_PI_UNITS, zust + ["?"] * 9)]
+                    for (u, n), z in zip(sc["pi_units"], zust + ["?"] * 9)]
 
         async def pi_docker():
             erg = []
+            if not sc["pi_docker"]:
+                return erg
             rc, out = await self._status_cmd(
                 "docker", "inspect", "-f",
                 "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.StartedAt}}",
-                *[c for c, _ in self._STATUS_PI_DOCKER])
+                *[c for c, _ in sc["pi_docker"]])
             info = {}
             for z in out.splitlines():
                 t = z.split("|")
                 if len(t) == 4:
                     info[t[0].lstrip("/")] = t
-            for c, n in self._STATUS_PI_DOCKER:
+            for c, n in sc["pi_docker"]:
                 t = info.get(c)
                 if not t:
                     erg.append({"name": n, "id": c, "status": "fehler", "detail": "nicht gefunden"})
@@ -4571,10 +4661,7 @@ class TXServer:
 
         async def pi_http():
             erg = []
-            ws = (self.cfg.get("voice", {}).get("bot", {}).get("websearch") or {})
-            sx = (ws.get("searxng_url") or "http://127.0.0.1:8075/search").rsplit("/search", 1)[0]
-            for name, url in (("SearXNG antwortet", sx + "/healthz"),
-                              ("Piper lokal antwortet", "http://127.0.0.1:9003/health")):
+            for name, url in sc["pi_http"]:
                 ok, dt, body = await self._status_http(url)
                 erg.append({"name": name, "id": url, "status": "ok" if ok else "fehler",
                             "ms": round(dt * 1000), "detail": "" if ok else str(body)})
@@ -4599,13 +4686,17 @@ class TXServer:
                 elif not ok:
                     e["detail"] = str(body)
                 return e
-            return list(await asyncio.gather(*[eins(*x) for x in self._STATUS_BOX_HTTP]))
+            if not box:
+                return []
+            return list(await asyncio.gather(*[eins(*x) for x in sc["box_http"]]))
 
         async def box_ssh():
-            units = " ".join(u for u, _, _ in self._STATUS_BOX_UNITS)
+            if not box or not sc["box_units"]:
+                return {"units": [], "gpus": [], "ram": None}
+            units = " ".join(u for u, _, _ in sc["box_units"])
             rc, out = await self._status_cmd(
                 "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
-                f"administrator@{box}",
+                f"{sc['box_ssh_user']}@{box}",
                 f"systemctl is-active {units}; echo ===; "
                 "nvidia-smi --query-gpu=index,name,memory.used,memory.total,temperature.gpu,pstate,utilization.gpu "
                 "--format=csv,noheader,nounits; echo ===; free -m | awk '/^Mem:/{print $2, $7}'; "
@@ -4615,10 +4706,10 @@ class TXServer:
             if rc == -1 or len(teile) < 4:
                 return {"units": [{"name": n, "id": u, "status": "fehler",
                                    "detail": "ssh nicht möglich: " + out[:80]}
-                                  for u, n, _ in self._STATUS_BOX_UNITS], "gpus": [], "ram": None}
+                                  for u, n, _ in sc["box_units"]], "gpus": [], "ram": None}
             zust = teile[0].split()
             units = []
-            for (u, n, pflicht), z in zip(self._STATUS_BOX_UNITS, zust + ["?"] * 9):
+            for (u, n, pflicht), z in zip(sc["box_units"], zust + ["?"] * 9):
                 st = "ok" if z == "active" else ("fehler" if pflicht else "aus")
                 units.append({"name": n, "id": u, "status": st, "detail": z})
             gpus = []
@@ -4670,12 +4761,14 @@ class TXServer:
                     "gemini": self._gemini_status(bot),
                     "letzte_antwort": letzte, "warteschlange": wartend,
                     "llm_letzte": {"ts": llm[0], "s": round(llm[1], 2)} if llm else None,
-                    "ausweich": ({"modell": " → ".join(f"{n} {m}" for n, m, _f in self._ausweich_stufen(bot)),
-                                  "nach_s": float(bot.get("ausweich_nach_s", 20) or 0),
+                    "ausweich": ({"modell": " → ".join(f"{n} {m}" for n, m, _f in
+                                                       (self._ausweich_stufen(bot) if not self._kette_stufen(bot) else
+                                                        [(x["name"], x["modell"], None) for x in self._kette_stufen(bot)[1:]])),
+                                  "nach_s": float((self._kette_stufen(bot) or [{"nach_s": bot.get("ausweich_nach_s", 20)}])[0]["nach_s"] or 0),
                                   "letzt": ({"ts": self._ausweich_letzt[0], "grund": self._ausweich_letzt[1],
                                              "s": self._ausweich_letzt[2], "ok": self._ausweich_letzt[3]}
                                             if self._ausweich_letzt else None)}
-                                 if self._ausweich_stufen(bot) else None),
+                                 if (len(self._kette_stufen(bot)) > 1 if self._kette_stufen(bot) else self._ausweich_stufen(bot)) else None),
                     "frn_raeume": [{"name": r.name, "verbunden": bool(getattr(r, "_connected", False))}
                                    for r in self.rooms.values()]}
 
@@ -6751,7 +6844,7 @@ class TXServer:
         Modell und Kontextfenster wie Robert, damit nichts neu geladen wird."""
         ar = self.cfg.get("voice", {}).get("auto_reply", {})
         url = (bot.get("ollama_url") or ar.get("ollama_url")
-               or "http://192.0.0.17:11434").rstrip("/")
+               or "http://127.0.0.1:11434").rstrip("/")
         optionen = {"num_predict": num_predict, "temperature": 0.2}
         num_ctx = int(bot.get("ollama_num_ctx", 0) or 0)
         if num_ctx > 0:
@@ -7958,7 +8051,14 @@ class TXServer:
                                                   jetzt_ts=jetzt_ts, zusatz=zusatz)
         provider = (bot.get("provider") or "ollama").strip().lower()
         _t0 = time.time()
-        if provider == "gemini":
+        _kstufen = [] if force_model else self._kette_stufen(bot)
+        if _kstufen:
+            provider = _kstufen[0]["anbieter"]
+            llm_bot = bot
+            if search_query and search_context and not search_context.startswith("(SUCHE FEHLGESCHLAGEN"):
+                llm_bot = dict(bot, websearch=dict(bot.get("websearch") or {}, enabled=False))
+            raw = await self._llm_kette(bot, system, messages, room_name, trace_ts, bot_ollama=llm_bot)
+        elif provider == "gemini":
             raw = await self._llm_gemini(bot, system, messages, room_name, trace_ts)
         elif provider == "mistral":
             raw = await self._llm_mistral(bot, system, messages, room_name, trace_ts)
@@ -7990,7 +8090,7 @@ class TXServer:
         # Ausweich auf Gemini (17.11.): Mistral/Ollama Cloud als Hauptanbieter
         # (z.B. Spielwiese) hatten keinen Ausweich -- bei 429 oder Leerantwort
         # brach das Gespraech nach 2 Wechseln ab ("hat nichts gesagt").
-        if (not raw and provider in ("mistral", "ollama_cloud")
+        if (not raw and not _kstufen and provider in ("mistral", "ollama_cloud")
                 and (bot.get("gemini_api_key") or "").strip()):
             _t1 = time.time()
             if room_name and trace_ts is not None:
@@ -8007,7 +8107,7 @@ class TXServer:
                                       f"{bot.get('gemini_model') or 'gemini-flash-lite-latest'}"
                                       + ("" if raw else ": keine Antwort"))
         # ... und danach auf die eigene GPU-Box (gemma4), falls auch Gemini nichts liefert
-        if not raw and provider in ("mistral", "ollama_cloud", "gemini") and (bot.get("ollama_url") or bot.get("ollama_model")):
+        if not raw and not _kstufen and provider in ("mistral", "ollama_cloud", "gemini") and (bot.get("ollama_url") or bot.get("ollama_model")):
             _t2 = time.time()
             if room_name and trace_ts is not None:
                 self._debug_trace_get(room_name, trace_ts).pop("llm_fehler", None)
@@ -8189,6 +8289,117 @@ class TXServer:
             st.append(("Gemini", bot.get("gemini_model") or "gemini-flash-lite-latest", self._llm_gemini))
         return st
 
+    # Frei sortierbare Antwort-Kette (08.12.2026, User: "Ersatz variabler"):
+    # voice.bot.kette = [{anbieter, modell, nach_s}, ...]. Die Stufen werden der
+    # Reihe nach versucht; nach_s > 0 = hoechstens so lange warten, dann die
+    # naechste Stufe (nicht bei der letzten). Fehlt "kette", gilt der alte
+    # Aufbau (provider + ausweich_provider + ausweich2_provider).
+    _KETTE_FELD = {"ollama": "ollama_model", "gemini": "gemini_model",
+                   "anthropic": "anthropic_model", "mistral": "mistral_model",
+                   "ollama_cloud": "ollama_cloud_model"}
+    _KETTE_NAME = {"ollama": "GPU-Box", "gemini": "Gemini", "anthropic": "Claude",
+                   "mistral": "Mistral", "ollama_cloud": "Ollama Cloud"}
+    _KETTE_STD = {"ollama": "", "gemini": "gemini-flash-lite-latest",
+                  "anthropic": "claude-haiku-5-5", "mistral": "ministral-14b-latest",
+                  "ollama_cloud": "beam"}
+    _KETTE_SCHLUESSEL = {"gemini": "gemini_api_key", "anthropic": "anthropic_api_key",
+                         "mistral": "mistral_api_key", "ollama_cloud": "ollama_cloud_api_key"}
+
+    def _kette_modell(self, bot: dict, an: str) -> str:
+        return (bot.get(self._KETTE_FELD.get(an, "")) or self._KETTE_STD.get(an, "") or "").strip()
+
+    def _kette_alt(self, bot: dict) -> list:
+        """Der bisherige feste Aufbau als Kette (Anzeige/Start, solange keine gespeichert ist)."""
+        prov = (bot.get("provider") or "ollama").strip().lower()
+        nach = float(bot.get("ausweich_nach_s", 20) or 0)
+        reihe = [prov]
+        if prov in ("anthropic", "ollama"):
+            if prov == "anthropic":
+                reihe.append("ollama")
+            if (bot.get("ausweich_provider") or "").strip().lower() == "mistral":
+                reihe.append("mistral")
+            a2 = (bot.get("ausweich2_provider") or "").strip().lower()
+            if a2 in ("gemini", "ollama_cloud"):
+                reihe.append(a2)
+        else:
+            if (bot.get("gemini_api_key") or "").strip() and prov != "gemini":
+                reihe.append("gemini")
+            if bot.get("ollama_url") or bot.get("ollama_model"):
+                reihe.append("ollama")
+        out = []
+        for a in reihe:
+            if a in self._KETTE_FELD and all(x["anbieter"] != a for x in out):
+                out.append({"anbieter": a, "modell": self._kette_modell(bot, a),
+                            "nach_s": nach if a == "ollama" and len(reihe) > 1 else 0.0})
+        return out
+
+    def _kette_stufen(self, bot: dict) -> list:
+        """Benutzbare Stufen der gespeicherten Kette: [{anbieter, name, modell, nach_s, fn}]."""
+        k = bot.get("kette")
+        if not isinstance(k, list):
+            return []
+        fns = {"ollama": self._llm_ollama, "gemini": self._llm_gemini, "anthropic": self._llm_anthropic,
+               "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud}
+        out = []
+        for e in k:
+            if not isinstance(e, dict):
+                continue
+            a = str(e.get("anbieter") or "").strip().lower()
+            if a not in fns:
+                continue
+            sk = self._KETTE_SCHLUESSEL.get(a)
+            if sk and not (bot.get(sk) or "").strip():
+                continue
+            if a == "ollama_cloud" and time.time() < self._cloud_gesperrt_bis:
+                continue
+            modell = str(e.get("modell") or "").strip() or self._kette_modell(bot, a)
+            try:
+                nach = max(0.0, min(180.0, float(e.get("nach_s") or 0)))
+            except (TypeError, ValueError):
+                nach = 0.0
+            out.append({"anbieter": a, "name": self._KETTE_NAME[a], "modell": modell,
+                        "nach_s": nach, "fn": fns[a]})
+        return out
+
+    async def _llm_kette(self, bot: dict, system: str, messages: list,
+                         room_name: str = "", trace_ts: float | None = None,
+                         bot_ollama: dict | None = None, ohne_limit: bool = False) -> str:
+        """Stufen der Reihe nach, bis eine antwortet. ohne_limit: keine Wartegrenzen
+        (Begruessung/Mitschreiber)."""
+        stufen = self._kette_stufen(bot)
+        grund = ""
+        for i, s in enumerate(stufen):
+            feld = self._KETTE_FELD[s["anbieter"]]
+            b = dict(bot_ollama if (s["anbieter"] == "ollama" and bot_ollama is not None) else bot)
+            if s["modell"]:
+                b[feld] = s["modell"]
+            if i and room_name and trace_ts is not None:     # Fehler der Vorstufe ist ueberbrueckt
+                self._debug_trace_get(room_name, trace_ts).pop("llm_fehler", None)
+            grenze = 0.0 if (ohne_limit or i == len(stufen) - 1) else s["nach_s"]
+            t1 = time.time()
+            aufruf = s["fn"](b, system, messages, room_name, trace_ts)
+            try:
+                raw = await (asyncio.wait_for(aufruf, grenze) if grenze > 0 else aufruf)
+                fehl = "Fehler oder leere Antwort"
+            except asyncio.TimeoutError:
+                raw, fehl = "", f"länger als {grenze:.0f} s"
+            dt = time.time() - t1
+            if i:
+                self._ausweich_letzt = (time.time(), f"{grund} -> {s['name']}", round(dt, 1), bool(raw))
+                if room_name and trace_ts is not None:
+                    self.debug_trace_step(room_name, trace_ts, "Ausweich-Modell",
+                                          "ok" if raw else "error", dt,
+                                          f"{grund} -- {s['name']} {s['modell']}"
+                                          + ("" if raw else ": keine Antwort"))
+            if raw:
+                if i:
+                    log.warning("KI-Funker: Stufe %d (%s) antwortet nach %s (%.1fs)",
+                                i + 1, s["name"], grund, dt)
+                return raw
+            log.warning("KI-Funker: %s %s -- nächste Stufe", s["name"], fehl)
+            grund = f"{s['name']}: {fehl}"
+        return ""
+
     async def _llm_ollama_cloud(self, bot: dict, system: str, messages: list,
                                 room_name: str = "", trace_ts: float | None = None) -> str:
         """Chat ueber ollama.com (gleiche /api/chat wie ein eigener Ollama).
@@ -8231,6 +8442,8 @@ class TXServer:
     async def _llm_neben(self, bot: dict, system: str, messages: list) -> str:
         """Begruessung/Mitschreiber: gleicher Anbieter wie die Antworten,
         mit Ausweich (nur bei Box-Fehlern, ohne Zeitgrenze)."""
+        if self._kette_stufen(bot):
+            return await self._llm_kette(bot, system, messages, ohne_limit=True)
         provider = (bot.get("provider") or "ollama").strip().lower()
         if provider == "gemini":
             return await self._llm_gemini(bot, system, messages)
@@ -8559,7 +8772,7 @@ class TXServer:
         system = self._prompt_zusatz(bot, "ollama", system)
         ar    = self.cfg.get("voice", {}).get("auto_reply", {})
         url   = (bot.get("ollama_url") or ar.get("ollama_url")
-                 or "http://192.0.0.17:11434").rstrip("/")
+                 or "http://127.0.0.1:11434").rstrip("/")
         do_trace = bool(room_name) and trace_ts is not None
         full_messages = [{"role": "system", "content": system}] + messages
         hdrs = self._ollama_headers(bot.get("ollama_token"))
@@ -9056,7 +9269,7 @@ class TXServer:
         "names":            ["jörg"],
         "ignore_callsigns": ["tx-", "stream-", "stream,", "stream2,", "stream3,", "web-", "audio test"],
         "cooldown_s":       90,
-        "ollama_url":       "http://192.0.0.17:11434",
+        "ollama_url":       "http://127.0.0.1:11434",
         "ollama_model":     "llama3.2:3B",
         "ollama_token":     "",
         "persona":          "Du bist Jörg, ein CB-Funker aus Eickelborn (Kanal 74).",
@@ -9126,7 +9339,7 @@ class TXServer:
             return err
         ar  = self.cfg.get("voice", {}).get("auto_reply", {})
         url = (request.rel_url.query.get("url")
-               or ar.get("ollama_url", "http://192.0.0.17:11434")).rstrip("/")
+               or ar.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
         try:
             timeout = aiohttp.ClientTimeout(total=8)
             async with aiohttp.ClientSession(timeout=timeout) as sess:
@@ -9487,7 +9700,7 @@ class TXServer:
                                     "max_gap_s": kl.get("max_gap_s", 2.0),
                                     "max_total_s": kl.get("max_total_s", 90.0)},
             "archive_denoise": {"enabled": bool(dn.get("enabled", False)),
-                                "url": dn.get("url", "http://192.0.0.17:9007/denoise")},
+                                "url": dn.get("url", "http://127.0.0.1:9007/denoise")},
             "ui": {"title": ui.get("title", "FRN Webstreams"),
                    "subtitle": ui.get("subtitle", "Free Radio Network")},
         })
@@ -9704,18 +9917,9 @@ class TXServer:
         v = self.cfg.get("voice", {}); b = {**self._BOT_DEFAULTS, **v.get("bot", {})}
         w = self.cfg.get("whisper", {})
         prov = (b.get("provider") or "ollama").strip().lower()
-        box = f"GPU-Box ({b.get('ollama_model') or '?'})"
-        aw = [f"{n} ({m})" for n, m, _f in self._ausweich_stufen(b)]
-        if prov == "anthropic":
-            erste = [f"Claude ({b.get('anthropic_model') or 'claude-haiku-5-5'})", box]
-        elif prov == "ollama":
-            erste = [box]
-        else:
-            erste = [{"gemini": f"Gemini ({b.get('gemini_model')})", "mistral": f"Mistral ({b.get('mistral_model')})",
-                      "ollama_cloud": "Ollama Cloud"}.get(prov, prov)]
-            if (b.get("gemini_api_key") or "").strip() and prov != "gemini":
-                aw = aw + ["Gemini"]
-        antwort = " → ".join(erste + aw)
+        stufen = self._kette_stufen(b) or [
+            {"name": self._KETTE_NAME[x["anbieter"]], "modell": x["modell"]} for x in self._kette_alt(b)]
+        antwort = " → ".join(f"{x['name']} ({x['modell']})" if x["modell"] else x["name"] for x in stufen)
         url = (w.get("remote_url") or "").strip()
         tr = [f"GPU-Box Whisper ({w.get('model') or 'large-v3'})" if url else "lokal auf dem Pi (medium)"]
         if (w.get("ausweich") or "").strip():
@@ -9729,6 +9933,21 @@ class TXServer:
                 {"name": "Spielwiese", "kette": f"{(v.get('spielwiese') or {}).get('anbieter') or prov} ({(v.get('spielwiese') or {}).get('modell') or ''}) → Gemini"},
                 {"name": "Transkription", "kette": " → ".join(tr)},
                 {"name": "Sprachausgabe", "kette": " → ".join(tts)}]
+
+    def _antwort_kette_daten(self, b: dict) -> dict:
+        """Die Kette fuer den Editor (gespeichert oder aus dem alten Aufbau abgeleitet)."""
+        gespeichert = isinstance(b.get("kette"), list) and bool(b.get("kette"))
+        stufen = b["kette"] if gespeichert else self._kette_alt(b)
+        stufen = [{"anbieter": str(x.get("anbieter") or ""), "modell": str(x.get("modell") or ""),
+                   "nach_s": float(x.get("nach_s") or 0)} for x in stufen if isinstance(x, dict)]
+        anb = []
+        for an, name in self._KETTE_NAME.items():
+            sk = self._KETTE_SCHLUESSEL.get(an)
+            anb.append({"id": an, "name": name,
+                        "bereit": bool((b.get(sk) or "").strip()) if sk else True,
+                        "standard": self._kette_modell(b, an)})
+        return {"stufen": stufen, "gespeichert": gespeichert, "anbieter": anb,
+                "zuletzt": (lambda a: {"ts": a[0], "grund": a[1], "s": a[2], "ok": a[3]} if a else None)(self._ausweich_letzt)}
 
     def _ki_dienste_daten(self) -> dict:
         v = self.cfg.get("voice", {})
@@ -9752,6 +9971,7 @@ class TXServer:
             "prompt_zusatz": [{"id": i, "name": n,
                                "text": ((b.get("prompt_zusatz") or {}).get(i) or "")}
                               for i, n in self._PROMPT_DIENSTE],
+            "antwort_kette": self._antwort_kette_daten(b),
             "anbieter": [
                 {"id": "anthropic", "name": "Claude (Anthropic)", "schluessel": maske("anthropic_api_key"),
                  "hinweis": "Haiku 5.5 ca. 0,10/0,50 $ je 1 Mio. Token; nur für den echten Funk, nicht Spielwiese",
@@ -9770,25 +9990,6 @@ class TXServer:
                  "hinweis": "ohne Guthaben nur :free-Modelle"},
             ],
             "aufgaben": [
-                {"id": "antworten", "name": "Antworten Robert & Susi", "anbieter": prov, "modell": modell,
-                 "optionen": ["anthropic", "ollama", "mistral", "gemini"],
-                 "modelle": {"ollama": b.get("ollama_model") or "", "gemini": b.get("gemini_model") or "",
-                             "anthropic": b.get("anthropic_model") or "claude-haiku-5-5",
-                             "mistral": b.get("mistral_model") or "ministral-14b-latest"},
-                 "info": "auch Begrüßung und Mitschreiber (nur Funk; die Spielwiese hat ihren eigenen Anbieter)"},
-                {"id": "antworten_ausweich", "name": "Ausweich für Antworten",
-                 "anbieter": (b.get("ausweich_provider") or "aus").strip().lower() or "aus",
-                 "modell": b.get("mistral_model") or "ministral-14b-latest",
-                 "ausweich_nach_s": float(b.get("ausweich_nach_s", 20) or 0),
-                 "optionen": ["aus", "mistral"], "zuletzt": zeit(aw_l),
-                 "info": "springt ein bei Box-Fehler oder nach der Wartezeit (0 = nur bei Fehler)"},
-                {"id": "antworten_ausweich2", "name": "Zweiter Ausweich für Antworten",
-                 "anbieter": (b.get("ausweich2_provider") or "aus").strip().lower() or "aus",
-                 "modell": ((b.get("gemini_model") or "gemini-flash-lite-latest")
-                            if (b.get("ausweich2_provider") or "").strip().lower() == "gemini"
-                            else (b.get("ollama_cloud_model") or "beam")),
-                 "optionen": ["aus", "gemini", "ollama_cloud"],
-                 "info": "wenn auch der erste Ausweich nichts liefert (oder keiner eingestellt ist)"},
                 {"id": "transkription", "name": "Transkription (Whisper)",
                  "anbieter": "box" if (w.get("remote_url") or "").strip() else "lokal",
                  "optionen": ["box", "lokal"],
@@ -9921,6 +10122,25 @@ class TXServer:
                 text = f"{text} — Log: " + " | ".join(einzeln)[:500]
         return ok, text
 
+    async def _kette_stufe_testen(self, an: str, modell: str) -> tuple[bool, str]:
+        """Probelauf einer Stufe der Antwort-Kette (kurze Frage, sendet nichts)."""
+        if an not in self._KETTE_FELD:
+            return False, "unbekannter Anbieter"
+        b = dict(self.cfg.get("voice", {}).get("bot", {}))
+        b.pop("kette", None)
+        if modell.strip():
+            b[self._KETTE_FELD[an]] = modell.strip()[:80]
+        fn = {"ollama": self._llm_ollama, "gemini": self._llm_gemini, "anthropic": self._llm_anthropic,
+              "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud}[an]
+        t0 = time.time()
+        x = ""
+        try:
+            x = (await asyncio.wait_for(fn(b, "Antworte mit genau einem Wort.",
+                                           [{"role": "user", "content": "Sag nur das Wort: bereit"}]), 70) or "").strip()
+        except Exception as e:
+            return False, str(e)[:120] or type(e).__name__
+        return bool(x), (f"„{x[:60]}“ in {time.time() - t0:.1f} s" if x else "keine Antwort")
+
     async def _ki_aufgabe_testen_roh(self, aid: str) -> tuple[bool, str]:
         """Echter Probelauf einer Aufgabe mit dem dort eingestellten Dienst
         (13.11.): kurze Frage, Beispielaufnahme, Testsatz. Sendet nichts."""
@@ -10018,6 +10238,10 @@ class TXServer:
                 assert isinstance(body, dict)
             except Exception:
                 return web.json_response({"error": "bad request"}, status=400)
+            if body.get("testen") == "kette_stufe":
+                ok, text = await self._kette_stufe_testen(str(body.get("anbieter") or ""),
+                                                          str(body.get("modell") or ""))
+                return web.json_response({"ok": ok, "text": text})
             if body.get("testen"):
                 ok, text = await self._ki_aufgabe_testen(str(body["testen"]))
                 return web.json_response({"ok": ok, "text": text})
@@ -10051,6 +10275,37 @@ class TXServer:
                         zz.pop(dz, None)
                 log.info("KI-Dienste: Prompt-Zusatz für %s %s (%d Zeichen)", dz,
                          "gesetzt" if tz else "gelöscht", len(tz))
+            elif "kette" in body:
+                roh = body.get("kette")
+                if not isinstance(roh, list) or not 1 <= len(roh) <= 8:
+                    return web.json_response({"error": "1 bis 8 Stufen"}, status=400)
+                v0 = self.cfg.get("voice", {}).get("bot", {})
+                neu = []
+                for x in roh:
+                    an = str((x or {}).get("anbieter") or "").strip().lower()
+                    if an not in self._KETTE_FELD:
+                        return web.json_response({"error": f"unbekannter Anbieter: {an}"}, status=400)
+                    sk = self._KETTE_SCHLUESSEL.get(an)
+                    if sk and not (v0.get(sk) or "").strip():
+                        return web.json_response({"error": f"{self._KETTE_NAME[an]}: erst den Schlüssel eintragen"}, status=400)
+                    try:
+                        nach = self._begrenzt("bot", "ausweich_nach_s", (x or {}).get("nach_s") or 0)
+                    except Exception:
+                        nach = 0.0
+                    neu.append({"anbieter": an, "modell": str((x or {}).get("modell") or "").strip()[:80],
+                                "nach_s": nach})
+
+                def aenderung(v: dict) -> None:
+                    bb = v.setdefault("bot", {})
+                    bb["kette"] = neu
+                    bb["provider"] = neu[0]["anbieter"]
+                    gesehen = set()
+                    for st in neu:      # erstes Vorkommen haelt das Modellfeld des Anbieters aktuell
+                        if st["anbieter"] not in gesehen and st["modell"]:
+                            bb[self._KETTE_FELD[st["anbieter"]]] = st["modell"]
+                        gesehen.add(st["anbieter"])
+                log.info("KI-Dienste: Antwort-Kette %s", " -> ".join(
+                    f"{x['anbieter']}:{x['modell'] or '-'}:{x['nach_s']:g}s" for x in neu))
             elif body.get("aufgabe"):
                 v0 = self.cfg.get("voice", {})
                 a = str(body["aufgabe"])
@@ -10080,7 +10335,7 @@ class TXServer:
                             ww["remote_url"] = ""
                         else:
                             ww["remote_url"] = akt or (ww.get("remote_url_backup") or "").strip() \
-                                or "http://192.0.0.17:9001/transcribe"
+                                or "http://127.0.0.1:9001/transcribe"
                     aenderung_whisper(self.cfg)
                     fehler = self._cfg_ganz_auf_platte(aenderung_whisper)
                     if fehler:
@@ -10375,6 +10630,7 @@ class TXServer:
         """Bot-Einstellungen mit dem Spielwiesen-Modell (falls eins gewaehlt)."""
         an = str(c.get("anbieter") or "").strip().lower()
         feld = self._SPIEL_MODELL_FELD.get(an)
+        bot = {k: v for k, v in bot.items() if k != "kette"}   # Spielwiese: eigener Anbieter, nie die Funk-Kette
         if not feld:
             return bot
         bot = dict(bot, provider=an)
@@ -11198,6 +11454,7 @@ class TXServer:
         provider = (body.get("provider") or "").strip().lower()
         if provider in ("ollama", "gemini", "mistral", "ollama_cloud"):
             bot["provider"] = provider
+            bot.pop("kette", None)
         if model:
             bot[self._REPLAY_MODELL_FELD.get(bot.get("provider") or "ollama", "ollama_model")] = model
         t0 = time.time()
@@ -11262,7 +11519,7 @@ class TXServer:
             "short_threshold_2s": float(cfg.get("short_threshold_2s", 0.90)),
             "short_threshold_4s": float(cfg.get("short_threshold_4s", 0.87)),
             "min_margin": float(cfg.get("min_margin", 0.01)),
-            "server_url": cfg.get("server_url") or "http://192.0.0.17:9005/embed",
+            "server_url": cfg.get("server_url") or "http://127.0.0.1:9005/embed",
             "enrollments": enrollments,
             "_grenzen": self._GRENZEN,
         })
@@ -12165,7 +12422,7 @@ class TXServer:
         """GET: aktive TTS-Engine + URLs; POST {engine: piper|xtts|google}: umschalten.
 
         piper/xtts schalten voice.remote_url zwischen dem Piper-Dienst und dem
-        XTTS-Voice-Clone um -- BEIDE laufen auf der GPU-Box (192.0.0.17), die
+        XTTS-Voice-Clone um -- BEIDE laufen auf der GPU-Box (GPU-Box), die
         Oberflaeche nannte Piper frueher faelschlich "lokal" (2026-09-16
         korrigiert). Lokales Piper gibt es nur als Rueckfallebene, wenn die
         GPU-Box nicht antwortet (voice.tts_fallback_local, siehe
@@ -12179,7 +12436,7 @@ class TXServer:
         v = self.cfg.setdefault("voice", {})
         piper = (v.get("piper_url") or "http://127.0.0.1:9003/tts").strip()
         xtts  = (v.get("xtts_url") or v.get("_remote_url_xtts_backup")
-                 or "http://192.0.0.17:9002/tts").strip()
+                 or "http://127.0.0.1:9002/tts").strip()
 
         if request.method == "POST":
             try:
@@ -13579,7 +13836,16 @@ class TXServer:
             "tx_timeout":   self.cfg.get("frn", {}).get("tx_timeout", 180),
             "voice_enabled": bool(self.cfg.get("voice", {}).get("enabled", False)
                                   and (self.cfg.get("voice", {}).get("remote_url") or "").strip()),
+            # Welche Admin-Reiter es gibt: Basis-Installation ohne KI blendet sie aus
+            "features": self._features(),
         })
+
+    def _features(self) -> dict:
+        v = self.cfg.get("voice", {})
+        sc = self._status_cfg()
+        return {"ki": bool(v.get("enabled") or (v.get("bot") or {}).get("enabled")),
+                "sprecher": bool((v.get("speaker_id") or {}).get("enabled")),
+                "dienste": bool(sc["pi_units"] or sc["pi_docker"] or sc["pi_http"] or self._status_box_host())}
 
     # ── Admin API handlers ─────────────────────────────────────────────────
 
@@ -15437,6 +15703,8 @@ class TXServer:
         app.router.add_post("/api/admin/tagesprogramm", self.handle_admin_tagesprogramm)
         app.router.add_post("/api/admin/bot",       self.handle_admin_bot)
         app.router.add_get ("/api/admin/bot/raeume", self.handle_admin_bot_raeume)
+        app.router.add_get ("/api/admin/gpubox", self.handle_admin_gpubox)
+        app.router.add_post("/api/admin/gpubox", self.handle_admin_gpubox)
         app.router.add_get ("/api/admin/ki_dienste", self.handle_admin_ki_dienste)
         app.router.add_post("/api/admin/ki_dienste", self.handle_admin_ki_dienste)
         app.router.add_post("/api/admin/bot/raeume", self.handle_admin_bot_raeume)
