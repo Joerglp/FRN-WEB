@@ -52,7 +52,7 @@
     },
     "archive_denoise": {"enabled": false, "url": "", "timeout_s": 20},
     "bot": {
-      "_comment": "Autonomer KI-Funker: hoert mit und antwortet selbststaendig per Stimme. Zum Aktivieren enabled=true. provider = Sprachmodell: anthropic (Claude, empfohlen), mistral, gemini, ollama_cloud oder ollama (eigener Server, ollama_url). ausweich_provider/ausweich2_provider = Ersatz bei Ausfall oder wenn die Antwort laenger als ausweich_nach_s Sekunden dauert. only_when_addressed=true: antwortet nur, wenn sein Name faellt. speaker = Sprecher-ID des TTS-Servers. Alle Werte aenderbar im Admin unter Robert > KI-Funker; Schluessel nie ins Git.",
+      "_comment": "Autonomer KI-Funker: hoert mit und antwortet selbststaendig per Stimme. Zum Aktivieren enabled=true. provider = Sprachmodell: anthropic (Claude, empfohlen), mistral, gemini, ollama_cloud oder ollama (eigener Server, ollama_url). kette = frei sortierbare Modell-Reihenfolge [{anbieter, modell, nach_s}], einstellbar im Admin unter KI-Dienste > Antwort-Kette (ersetzt provider und die Ausweich-Felder, sobald gespeichert). ausweich_provider/ausweich2_provider = alter Aufbau: Ersatz bei Ausfall oder wenn die Antwort laenger als ausweich_nach_s Sekunden dauert. only_when_addressed=true: antwortet nur, wenn sein Name faellt. speaker = Sprecher-ID des TTS-Servers. Alle Werte aenderbar im Admin unter Robert > KI-Funker; Schluessel nie ins Git.",
       "enabled": false,
       "name": "Robby",
       "speaker": "default",
@@ -78,6 +78,14 @@
       "ausweich2_provider": "",
       "ausweich_nach_s": 10
     }
+  },
+  "status": {
+    "_comment": "Was auf Dienste & Geraete angezeigt wird; leere Listen = nichts. pi_units [[systemd-Dienst, Name]], pi_docker [[Container, Name]], pi_http [[Name, URL]], box_http [[Port, Pfad, Name]] (auf der GPU-Box, Adresse wird aus den URLs oben abgeleitet oder per box_host gesetzt), box_units [[systemd-Dienst, Name, Pflicht]] (per ssh, Benutzer box_ssh_user). Bequemer im Admin unter System > GPU-Box.",
+    "pi_units": [],
+    "pi_docker": [],
+    "pi_http": [],
+    "box_http": [],
+    "box_units": []
   },
   "ui": {
     "title":    "FRN Webstreams",
