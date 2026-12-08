@@ -4088,7 +4088,7 @@ class TXServer:
         if not text:
             return ""
         a = text
-        namen = {"Robert", "Susi", "Funker"} | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
+        namen = {"Robert", "Susi", "Funker"} | set(self._bot_namen()) | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
         lab = "|".join(re.escape(n) for n in sorted(namen, key=len, reverse=True) if n and n != "?")
         a = re.sub(r"^\s*(?:\?|" + lab + r")\s*:\s*", "", a)
         for h in reversed(hist[-4:]):
@@ -4784,7 +4784,7 @@ class TXServer:
     async def handle_status_page(self, request):
         html_path = Path(__file__).parent / "status_page.html"
         if html_path.exists():
-            return web.FileResponse(html_path)
+            return self._seite(html_path)
         return web.Response(text="Status page not found.", content_type="text/html")
 
     async def handle_intern_sprechbeginn(self, request):
@@ -5352,7 +5352,7 @@ class TXServer:
             # = die Verlaufszeile mit Absender-Label vor der eigentlichen Antwort aus):
             # fuehrendes "Label:" und eine woertlich wiederholte Verlaufszeile entfernen.
             _ae = answer
-            _namen = {"Robert", "Susi", "Funker"} | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
+            _namen = {"Robert", "Susi", "Funker"} | set(self._bot_namen()) | {str(h[1]) for h in hist[-12:] if len(h) > 1 and h[1]}
             _lab = "|".join(re.escape(n) for n in sorted(_namen, key=len, reverse=True) if n and n != "?")
             answer = re.sub(r"^\s*(?:\?|" + _lab + r")\s*:\s*", "", answer)
             for _h in reversed(hist[-4:]):
@@ -7963,7 +7963,7 @@ class TXServer:
                 namen |= set(en if isinstance(en, dict) else [str(x.get("name", "")) if isinstance(x, dict) else str(x) for x in (en or [])])
             except Exception:
                 pass
-            eigene = {str(bot.get("name") or "Robert").lower(), "susi", "robert"}
+            eigene = {str(bot.get("name") or "Robert").lower(), "susi", "robert"} | {n.lower() for n in self._bot_namen()}
             erwaehnt = [n for n in sorted(namen) if len(n) >= 3 and n.lower() not in eigene
                         and re.search(rf"\b{re.escape(n)}(s|n)?\b", text, re.IGNORECASE)]
             if not erwaehnt:
@@ -9929,7 +9929,7 @@ class TXServer:
             tts.append("Mistral Voxtral (geklonte Stimme)")
         if v.get("tts_fallback_local", True):
             tts.append("Piper lokal (Standardstimme)")
-        return [{"name": "Antworten Robert & Susi (Funk)", "kette": antwort},
+        return [{"name": "Antworten " + " & ".join(self._bot_namen()) + " (Funk)", "kette": antwort},
                 {"name": "Spielwiese", "kette": f"{(v.get('spielwiese') or {}).get('anbieter') or prov} ({(v.get('spielwiese') or {}).get('modell') or ''}) → Gemini"},
                 {"name": "Transkription", "kette": " → ".join(tr)},
                 {"name": "Sprachausgabe", "kette": " → ".join(tts)}]
@@ -10071,9 +10071,11 @@ class TXServer:
         import sqlite3, tempfile
         try:
             con = sqlite3.connect("/opt/FRN/archive/frn_archive.db")
+            _bn = list({"Robert", "Susi"} | set(self._bot_namen()))
             zeilen = con.execute("select audio_file from transmissions where audio_file!='' "
-                                 "and duration_s between 3 and 8 and length(text) > 25 and callsign not in ('Robert','Susi') "
-                                 "order by timestamp desc limit 30").fetchall()
+                                 "and duration_s between 3 and 8 and length(text) > 25 and callsign not in (%s) "
+                                 "order by timestamp desc limit 30" % ",".join("?" * len(_bn)),
+                                 _bn).fetchall()
             con.close()
         except Exception:
             return ""
@@ -13649,6 +13651,34 @@ class TXServer:
 
     # ── HTTP handlers ──────────────────────────────────────────────────────
 
+    def _namen_ersetzen(self, text: str) -> str:
+        """Setzt in den Seitentexten die Standardnamen Robert/Susi durch die
+        eingestellten Namen der KI-Funker ein (Bezeichner wie loadRobertChats
+        bleiben, nur ganze Woerter). Heissen sie wie im Standard, bleibt alles."""
+        v = self.cfg.get("voice", {})
+        n1 = str((v.get("bot") or {}).get("name") or "Robert").strip() or "Robert"
+        weitere = [str(b.get("name") or b.get("id") or "").strip() for b in (v.get("bots_weitere") or [])
+                   if isinstance(b, dict)]
+        n2 = next((x for x in weitere if x), "")
+        if n1 == "Robert" and n2 == "Susi":
+            return text
+        gen = lambda n: n + ("'" if n[-1:].lower() in "sxzß" else "s")
+        if n2:
+            t = re.sub(r"\bRoberts\b", gen(n1), text)
+            t = re.sub(r"\bRobert\b", n1, t)
+            t = re.sub(r"\bSusis\b", gen(n2), t)
+            return re.sub(r"\bSusi\b", n2, t)
+        # nur ein KI-Funker: "Robert und Susi" -> nur sein Name, Rest neutral
+        t = re.sub(r"\bRobert(?: und |, | &amp; | & )Susi\b", n1, text)
+        t = re.sub(r"\bRoberts\b", gen(n1), t)
+        t = re.sub(r"\bRobert\b", n1, t)
+        t = re.sub(r"\bSusis\b", "des zweiten Funkers", t)
+        return re.sub(r"\bSusi\b", "der zweite Funker", t)
+
+    def _seite(self, pfad: Path, header: dict | None = None) -> web.Response:
+        return web.Response(text=self._namen_ersetzen(pfad.read_text(encoding="utf-8")),
+                            content_type="text/html", charset="utf-8", headers=header or {})
+
     async def handle_root(self, request):
         html_path = Path(__file__).parent.parent / "web" / "tx_page.html"
         if not html_path.exists():
@@ -13657,7 +13687,7 @@ class TXServer:
             # no-cache: die Verwaltungsseite aendert sich haeufig; ein
             # Browser-Cache zeigte sonst eine aeltere Fassung mit anderer
             # Feld-Anordnung (2026-09-16: Felder schienen vertauscht).
-            return web.FileResponse(html_path, headers={"Cache-Control": "no-cache"})
+            return self._seite(html_path, {"Cache-Control": "no-cache"})
         return web.Response(text="TX server running. tx_page.html not found.",
                             content_type="text/html")
 
@@ -15374,7 +15404,7 @@ class TXServer:
     async def handle_archive_page(self, request):
         html_path = Path(__file__).parent / "archive_page.html"
         if html_path.exists():
-            return web.FileResponse(html_path)
+            return self._seite(html_path)
         return web.Response(text="Archive page not found.", content_type="text/html")
 
     async def handle_debug_page(self, request):
