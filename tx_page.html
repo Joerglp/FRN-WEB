@@ -770,7 +770,7 @@ body { transition: margin .25s ease; }
 .ov-note { font-size: .72rem; color: var(--muted); font-style: italic; }
 
 .form-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px;
 }
 .form-grid.single { grid-template-columns: 1fr; }
 
@@ -791,6 +791,15 @@ body { transition: margin .25s ease; }
   border-color: var(--accent);
 }
 .form-field.full { grid-column: 1 / -1; }
+/* Einheitliche Raster: Felder einer Zeile gleich hoch, Eingaben auf einer Linie (unten),
+   egal wie lang Bezeichnung oder Hinweis darueber umbrechen */
+.adm-fields, .form-grid { align-items: stretch; }
+.adm-fields > .form-field, .form-grid > .form-field { height: 100%; }
+.adm-fields > .form-field > label, .form-grid > .form-field > label { margin-bottom: auto; line-height: 1.35; }
+.form-field input:not([type=checkbox]):not([type=radio]), .form-field select { min-height: 34px; box-sizing: border-box; }
+.form-field input[type=checkbox] { width: auto; }
+.adm-fields > .form-field > textarea { flex: 1 1 auto; }
+.adm-card .adm-card-title + .adm-card-sub { margin-top: 0; }
 
 .checkbox-row {
   display: flex; align-items: center; gap: 8px;
@@ -1061,6 +1070,14 @@ body { transition: margin .25s ease; }
              padding: 2px 8px; cursor: pointer; font-size: .76rem; }
 .sid-knopf:hover { border-color: var(--accent); color: var(--text); }
 .sid-loeschen:hover, .sid-sicher { border-color: var(--red) !important; color: var(--red) !important; }
+</style>
+<style>
+.br-chip{display:inline-block;padding:0 7px;border-radius:9px;font-size:.68rem;font-weight:600;background:rgba(127,127,127,.25);color:var(--muted)}
+.br-chip.an{background:rgba(63,185,80,.2);color:#3fb950}
+.br-chip.aus{background:rgba(127,127,127,.2);color:#8b949e}
+.br-abw{font-size:.66rem;color:#f0b429;font-weight:600}
+.br-std{font-size:.66rem;color:var(--muted)}
+.br-feld.br-abweichend{border-left:3px solid #f0b429;padding-left:7px}
 </style>
 </head>
 <body>
@@ -1531,6 +1548,8 @@ body { transition: margin .25s ease; }
               <option value="mistral">Mistral (Cloud)</option>
               <option value="ollama_cloud">Ollama Cloud</option>
               <option value="gemini">Google Gemini</option>
+              <option value="grok">Grok (xAI)</option>
+              <option value="openrouter">OpenRouter</option>
             </select></div>
           <div class="form-field"><label>Modell <small>leer = Standard des Anbieters</small></label>
             <input type="text" id="spiel-modell" list="spiel-modelle" placeholder="z. B. ministral-14b-latest">
@@ -2418,6 +2437,26 @@ body { transition: margin .25s ease; }
         <div class="form-field" style="flex:0 0 110px;justify-content:flex-end;display:flex;flex-direction:column">
           <label>&nbsp;</label>
           <button class="btn-save" onclick="testBot()" id="bot-test-btn">TESTEN</button>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="form-field">
+          <label>Modell für Trockentest und Zwiegespräch <span style="color:var(--muted)">(wird nicht gespeichert)</span></label>
+          <select id="bot-test-anbieter" onchange="botTestModelle()" autocomplete="off">
+            <option value="">gespeicherte Antwort-Kette</option>
+            <option value="ollama">GPU-Box</option>
+            <option value="gemini">Gemini</option>
+            <option value="anthropic">Claude</option>
+            <option value="mistral">Mistral</option>
+            <option value="ollama_cloud">Ollama Cloud</option>
+            <option value="grok">Grok (xAI)</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label>Modellname <span style="color:var(--muted)">(leer = Standard des Anbieters)</span></label>
+          <input type="text" id="bot-test-modell" list="bot-test-modelle" autocomplete="off" disabled>
+          <datalist id="bot-test-modelle"></datalist>
         </div>
       </div>
       <div id="bot-test-result" style="margin-top:10px;font-size:.85rem;display:none;
@@ -4478,7 +4517,12 @@ async function saveVoiceSample() {
       headers: { "Content-Type": _recBlob.type || "audio/webm", "X-Token": authToken },
       body: _recBlob,
     });
-    const d = await r.json();
+    // Antwort erst als Text lesen: kommt statt JSON eine Fehlerseite (Proxy/Zeitgrenze),
+    // soll der Grund sichtbar sein statt „SyntaxError“
+    const roh = await r.text();
+    let d;
+    try { d = JSON.parse(roh); }
+    catch(e) { d = { error: `Antwort vom Server unlesbar (HTTP ${r.status}${roh ? ": " + roh.replace(/<[^>]+>/g, " ").trim().slice(0, 100) : ", leer"})` }; }
     if (r.ok) {
       _setRecStatus(`✓ Stimm-Sample gespeichert (${d.duration_s}s) — ` +
                     `ab jetzt wird DEINE Stimme genutzt`, "ok");
@@ -6254,7 +6298,7 @@ async function nachrichtLoeschen(id) {
 const KI_NAMEN = {ollama: "GPU-Box", box: "GPU-Box", mistral: "Mistral", gemini: "Gemini",
                   anthropic: "Claude (Anthropic)",
                   openrouter: "OpenRouter", aus: "aus", piper: "Piper lokal", lokal: "lokal",
-                  ollama_cloud: "Ollama Cloud"};
+                  ollama_cloud: "Ollama Cloud", grok: "Grok (xAI)"};
 const KI_NAMEN_TTS = {mistral: "Mistral, dann Piper", piper: "Piper lokal", aus: "aus"};
 let kiDaten = null;
 
@@ -6617,10 +6661,15 @@ function botRaumZeigen() {
   const w = (bot.raeume || {})[raum] || {};
   const robertW = (d.bots[0].raeume || {})[raum] || {};
   let html = '<div class="adm-fields">';
+  // Wirksamer Wert sichtbar: grüner Punkt = an, grauer = aus; "abweichend" wenn der Raum den Standard überschreibt
+  const chip = (an, abw) => `<span class="br-chip ${an === null ? "" : an ? "an" : "aus"}">${an === null ? "?" : an ? "● an" : "○ aus"}</span>` +
+    (abw ? ` <span class="br-abw">abweichend</span>` : "");
   for (const k of d.felder.bool) {
-    const std = k === "enabled" ? "global" : brStandardText(k, d.standard[k]);
+    const stdWert = d.standard[k];
+    const std = k === "enabled" && typeof stdWert !== "boolean" ? "global" : brStandardText(k, stdWert);
     const v = w[k];
-    html += `<div class="form-field"><label>${esc(BR_NAMEN[k] || k)}</label>` +
+    const wirk = v !== undefined ? v : (typeof stdWert === "boolean" ? stdWert : null);
+    html += `<div class="form-field br-feld ${v !== undefined ? "br-abweichend" : ""}"><label>${esc(BR_NAMEN[k] || k)} ${chip(wirk, v !== undefined)}</label>` +
       `<select data-br="${k}" data-art="bool">` +
       `<option value=""${v === undefined ? " selected" : ""}>Standard (${esc(std)})</option>` +
       (k === "enabled" ? "" : `<option value="1"${v === true ? " selected" : ""}>an</option>`) +
@@ -6628,7 +6677,9 @@ function botRaumZeigen() {
   }
   for (const k of d.felder.zahl) {
     const g = d.grenzen[k] || [];
-    html += `<div class="form-field"><label>${esc(BR_NAMEN[k] || k)}</label>` +
+    const abw = w[k] !== undefined && w[k] !== null && w[k] !== "";
+    html += `<div class="form-field br-feld ${abw ? "br-abweichend" : ""}"><label>${esc(BR_NAMEN[k] || k)} ` +
+      (abw ? `<span class="br-abw">abweichend</span>` : `<span class="br-std">Standard ${esc(brStandardText(k, d.standard[k]))}</span>`) + `</label>` +
       `<input type="number" step="any" data-br="${k}" data-art="zahl" min="${g[0] ?? ""}" max="${g[1] ?? ""}" ` +
       `placeholder="${esc(brStandardText(k, d.standard[k]))}" value="${w[k] ?? ""}" autocomplete="off"></div>`;
   }
@@ -6716,13 +6767,20 @@ async function loadRueckblick() {
 async function rueckblickBauen() {
   const btn = document.getElementById("rb-neu-btn"), st = document.getElementById("rb-stand");
   const datum = document.getElementById("rb-datum").value;
-  btn.disabled = true; st.textContent = "⏳ baue Rückblick … (dauert ein bis drei Minuten)";
+  btn.disabled = true; st.textContent = "⏳ baue Rückblick … (dauert ein bis mehrere Minuten, du kannst die Seite offen lassen)";
   try {
     const r = await adminFetch("/api/admin/rueckblick", {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({datum, gruppe: rbGruppe()})});
-    const d = await r.json();
+    let d = await r.json();
     if (!r.ok || d.error) { st.textContent = "Fehler: " + (d.error || r.status); return; }
-    st.textContent = d.fehler ? "Nicht gebaut: " + d.fehler : "Fertig.";
+    // Der Server baut im Hintergrund: alle 5 s nachfragen, bis er fertig ist
+    for (let i = 0; i < 360 && d.laeuft; i++) {
+      await new Promise(ok => setTimeout(ok, 5000));
+      try { d = await (await adminFetch("/api/admin/rueckblick?gruppe=" + encodeURIComponent(rbGruppe()))).json(); }
+      catch(e) { st.textContent = "⏳ warte auf den Server … (" + e + ")"; }
+    }
+    const fe = d.letzter && d.letzter.fehler;
+    st.textContent = d.laeuft ? "Läuft noch – später die Seite neu laden." : (fe ? "Nicht gebaut: " + fe : "Fertig.");
     rueckblickZeigen(d.tage);
   } catch(e) { st.textContent = "Fehler: " + e; }
   finally { btn.disabled = false; }
@@ -6798,6 +6856,22 @@ async function saveAudioSettings() {
   } catch(e) { showMsg("msg-audio", "Fehler: " + e, "error"); }
 }
 
+let _botTestListen = null;
+async function botTestModelle() {
+  const an = document.getElementById("bot-test-anbieter").value;
+  const feld = document.getElementById("bot-test-modell");
+  feld.disabled = !an;
+  if (!an) feld.value = "";
+  if (!_botTestListen) {
+    try { const r = await adminFetch("/api/admin/spielwiese?modelle=1"); _botTestListen = (await r.json()).modelle || {}; }
+    catch(e) { _botTestListen = {}; }
+  }
+  const std = {anthropic: ["claude-haiku-5-5"], grok: ["grok-4-fast-non-reasoning"],
+               openrouter: ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3.5-lightning:free"]};
+  const liste = _botTestListen[an] || std[an] || [];
+  document.getElementById("bot-test-modelle").innerHTML = liste.map(m => `<option value="${esc(m)}">`).join("");
+  feld.placeholder = liste[0] ? "z. B. " + liste[0] : "Modellname";
+}
 async function testBot() {
   const text = document.getElementById("bot-test-text").value.trim();
   const out  = document.getElementById("bot-test-result");
@@ -6810,13 +6884,16 @@ async function testBot() {
     const r = await adminFetch("/api/admin/bot/test", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, anbieter: document.getElementById("bot-test-anbieter").value,
+                             modell: document.getElementById("bot-test-modell").value.trim() }),
     });
     const d = await r.json();
     if (d.error) { out.textContent = "Fehler: " + d.error; }
     else {
       const head = d.would_reply
-        ? `🤖 „${esc(d.answer)}" <span style="color:var(--muted)">(${d.seconds}s${d.stimmung ? ", Stimmung " + esc(d.stimmung) : ""})</span>`
+        ? `🤖 „${esc(d.answer)}" <span style="color:var(--muted)">(${d.seconds}s${d.ki ? ", " + esc(d.ki) : ""}${d.stimmung ? ", Stimmung " + esc(d.stimmung) : ""})</span>`
+        : d.fehler
+        ? `⚠ Keine Antwort: ${esc(d.fehler)} <span style="color:var(--muted)">(${d.seconds}s${d.ki ? ", " + esc(d.ki) : ""})</span>`
         : `🤐 Bot fühlt sich nicht angesprochen (SKIP) <span style="color:var(--muted)">(${d.seconds}s)</span>`;
       // Roh-Ausgabe des Modells (vor SKIP-Auswertung / think-Filter) mit anzeigen
       const raw = (d.raw || "").trim();
@@ -6866,7 +6943,9 @@ async function _zwieLauf(wechsel) {
       try {
         const r = await adminFetch("/api/admin/bot/zwiegespraech", {
           method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({ verlauf: _zwie.verlauf }), signal: _zwie.ctrl.signal });
+          body: JSON.stringify({ verlauf: _zwie.verlauf,
+            anbieter: document.getElementById("bot-test-anbieter").value,
+            modell: document.getElementById("bot-test-modell").value.trim() }), signal: _zwie.ctrl.signal });
         d = await r.json();
       } catch(e) {
         warte.remove();

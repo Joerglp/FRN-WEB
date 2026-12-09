@@ -6838,14 +6838,90 @@ class TXServer:
             zeilen.append(f"{datetime.fromtimestamp(ts):%H:%M} {wer}: {tx[:400]}")
         return zeilen
 
+    _HG_AUSWEICH = ("gemini", "mistral", "ollama_cloud", "grok", "openrouter")
+
+    @staticmethod
+    def _zeilen_norm(text: str) -> list:
+        """Nichtleere Zeilen mit Uhrzeiten/Zahlen herausgerechnet (zum Vergleichen)."""
+        out = []
+        for z in text.splitlines():
+            if z.strip():
+                out.append((z, re.sub(r"\d{1,2}[:.]\d{2}|\d+", "", z).strip(" -*•").lower()))
+        return out
+
+    def _text_entartet(self, text: str) -> bool:
+        """Schleife im Modell: viele Zeilen sind (bis auf Uhrzeiten) dieselbe."""
+        z = self._zeilen_norm(text)
+        if len(z) < 5:
+            return False
+        haeufig = max(collections.Counter(n for _, n in z).values())
+        return haeufig / len(z) >= 0.4
+
+    def _text_entdoppelt(self, text: str) -> str:
+        """Jede (bis auf Uhrzeiten) gleiche Zeile nur einmal behalten."""
+        gesehen, out = set(), []
+        for z, n in self._zeilen_norm(text):
+            if n not in gesehen:
+                gesehen.add(n)
+                out.append(z)
+        return "\n".join(out)
+
     async def _ollama_text(self, bot: dict, system: str, prompt: str,
                            num_predict: int = 600, als_json: bool = False) -> str:
+        """Hintergrundjobs (Rueckblick, Nachgang, Plaene): zuerst die GPU-Box;
+        antwortet sie nicht (Fehler oder leer), springt der Ausweich ein
+        (voice.bot.hintergrund_ausweich + hintergrund_ausweich_modell, Admin:
+        KI-Dienste). Ohne Ausweich oder ohne dessen Schluessel wie bisher."""
+        fehler = None
+        rest = ""
+        try:
+            text = await self._ollama_text_box(bot, system, prompt, num_predict, als_json)
+            if text and not (not als_json and self._text_entartet(text)):
+                return text
+            if text:        # Wiederholungsschleife: Ausweich versuchen, sonst entdoppelt behalten
+                log.warning("Hintergrundjob: GPU-Box-Text wiederholt sich (%d Zeichen) -- als Fehler gewertet",
+                            len(text))
+                rest = self._text_entdoppelt(text)
+        except Exception as e:
+            fehler = e
+        an = (bot.get("hintergrund_ausweich") or "").strip().lower()
+        sk = self._KETTE_SCHLUESSEL.get(an)
+        if an in self._HG_AUSWEICH and sk and (bot.get(sk) or "").strip():
+            b = {k: v for k, v in bot.items() if k != "kette"}
+            modell = (bot.get("hintergrund_ausweich_modell") or "").strip()
+            if modell:
+                b[self._KETTE_FELD[an]] = modell
+            fn = {"gemini": self._llm_gemini, "mistral": self._llm_mistral,
+                  "ollama_cloud": self._llm_ollama_cloud, "grok": self._llm_grok,
+                  "openrouter": self._llm_openrouter}[an]
+            sys2 = system + ("\n\nAntworte ausschließlich mit gültigem JSON, ohne weiteren Text."
+                             if als_json else "")
+            log.warning("Hintergrundjob: GPU-Box %s -- Ausweich %s",
+                        f"Fehler: {str(fehler)[:80]}" if fehler else "ohne Antwort", self._KETTE_NAME[an])
+            try:
+                text = await asyncio.wait_for(fn(b, sys2, [{"role": "user", "content": prompt}]), 150)
+            except Exception as e:
+                text = ""
+                log.warning("Hintergrundjob-Ausweich %s: %s", self._KETTE_NAME[an], e)
+            if text and not (not als_json and self._text_entartet(text)):
+                return text.strip()
+            if text:
+                rest = rest or self._text_entdoppelt(text)
+        if rest:
+            return rest.strip()
+        if fehler:
+            raise fehler
+        return ""
+
+    async def _ollama_text_box(self, bot: dict, system: str, prompt: str,
+                               num_predict: int = 600, als_json: bool = False) -> str:
         """Einfacher Ollama-Aufruf ohne Tools (Zusammenfassungen). Gleiches
         Modell und Kontextfenster wie Robert, damit nichts neu geladen wird."""
         ar = self.cfg.get("voice", {}).get("auto_reply", {})
         url = (bot.get("ollama_url") or ar.get("ollama_url")
                or "http://127.0.0.1:11434").rstrip("/")
-        optionen = {"num_predict": num_predict, "temperature": 0.2}
+        optionen = {"num_predict": num_predict, "temperature": 0.2,
+                    "repeat_penalty": 1.15}      # gegen Wiederholungsschleifen (Rueckblick 07.12.)
         num_ctx = int(bot.get("ollama_num_ctx", 0) or 0)
         if num_ctx > 0:
             optionen["num_ctx"] = num_ctx
@@ -6916,7 +6992,8 @@ class TXServer:
                 "\n\nSchreib daraus einen Tagesrückblick: höchstens 10 Stichpunkte, "
                 "die wichtigsten und auffälligsten Themen zuerst, jeweils mit ungefährer "
                 "Tageszeit (morgens/mittags/nachmittags/abends) und den Beteiligten, "
-                "wenn bekannt. Am Ende eine Zeile 'Dabei: ' mit den Namen, die "
+                "wenn bekannt. Fasse zusammen: Übernimm die Notizen nicht Zeile für Zeile "
+                "und wiederhole keinen Punkt. Am Ende eine Zeile 'Dabei: ' mit den Namen, die "
                 "eindeutig auf dem Kanal waren.",
                 num_predict=700)
             if not text:
@@ -8221,7 +8298,8 @@ class TXServer:
 
     _PROMPT_DIENSTE = (("anthropic", "Claude (Haiku)"), ("ollama", "GPU-Box (gemma4/Ollama)"),
                        ("mistral", "Mistral"), ("gemini", "Gemini"),
-                       ("ollama_cloud", "Ollama Cloud"))
+                       ("ollama_cloud", "Ollama Cloud"), ("grok", "Grok (xAI)"),
+                       ("openrouter", "OpenRouter"))
 
     def _prompt_zusatz(self, bot: dict, dienst: str, system: str) -> str:
         """Haengt den Zusatz aus voice.bot.prompt_zusatz[dienst] an die gemeinsame
@@ -8296,14 +8374,19 @@ class TXServer:
     # Aufbau (provider + ausweich_provider + ausweich2_provider).
     _KETTE_FELD = {"ollama": "ollama_model", "gemini": "gemini_model",
                    "anthropic": "anthropic_model", "mistral": "mistral_model",
-                   "ollama_cloud": "ollama_cloud_model"}
+                   "ollama_cloud": "ollama_cloud_model",
+                   "grok": "grok_model",
+                   "openrouter": "openrouter_model"}
     _KETTE_NAME = {"ollama": "GPU-Box", "gemini": "Gemini", "anthropic": "Claude",
-                   "mistral": "Mistral", "ollama_cloud": "Ollama Cloud"}
+                   "mistral": "Mistral", "ollama_cloud": "Ollama Cloud", "grok": "Grok (xAI)",
+                   "openrouter": "OpenRouter"}
     _KETTE_STD = {"ollama": "", "gemini": "gemini-flash-lite-latest",
                   "anthropic": "claude-haiku-5-5", "mistral": "ministral-14b-latest",
-                  "ollama_cloud": "beam"}
+                  "ollama_cloud": "beam", "grok": "grok-4-fast-non-reasoning",
+                  "openrouter": "google/gemma-4-31b-it:free"}
     _KETTE_SCHLUESSEL = {"gemini": "gemini_api_key", "anthropic": "anthropic_api_key",
-                         "mistral": "mistral_api_key", "ollama_cloud": "ollama_cloud_api_key"}
+                         "mistral": "mistral_api_key", "ollama_cloud": "ollama_cloud_api_key",
+                         "grok": "grok_api_key", "openrouter": "openrouter_api_key"}
 
     def _kette_modell(self, bot: dict, an: str) -> str:
         return (bot.get(self._KETTE_FELD.get(an, "")) or self._KETTE_STD.get(an, "") or "").strip()
@@ -8339,7 +8422,8 @@ class TXServer:
         if not isinstance(k, list):
             return []
         fns = {"ollama": self._llm_ollama, "gemini": self._llm_gemini, "anthropic": self._llm_anthropic,
-               "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud}
+               "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud,
+               "grok": self._llm_grok, "openrouter": self._llm_openrouter}
         out = []
         for e in k:
             if not isinstance(e, dict):
@@ -8691,6 +8775,75 @@ class TXServer:
         text = "".join(teile).strip()
         return re.sub(r"\s{2,}", " ", self._EMOJI_RE.sub("", text)).strip()
 
+    async def _llm_grok(self, bot, system, messages, room_name="", trace_ts=None) -> str:
+        return await self._llm_openai_art(bot, system, messages, room_name, trace_ts, "Grok", "grok",
+                                          "https://api.x.ai/v1", "grok-4-fast-non-reasoning")
+
+    async def _llm_openrouter(self, bot, system, messages, room_name="", trace_ts=None) -> str:
+        return await self._llm_openai_art(bot, system, messages, room_name, trace_ts, "OpenRouter", "openrouter",
+                                          "https://openrouter.ai/api/v1", "google/gemma-4-31b-it:free")
+
+    async def _llm_openai_art(self, bot: dict, system: str, messages: list,
+                              room_name: str, trace_ts, name: str, pre: str,
+                              std_url: str, std_modell: str) -> str:
+        """Chat-Aufruf an eine OpenAI-kompatible API (Grok, OpenRouter): Felder
+        <pre>_api_key / <pre>_model / <pre>_url."""
+        system = self._prompt_zusatz(bot, pre, system)
+        key = (bot.get(pre + "_api_key") or "").strip()
+        model = (bot.get(pre + "_model") or std_modell).strip()
+        url = (bot.get(pre + "_url") or std_url).rstrip("/")
+        messages = list(messages)
+        if not messages or messages[-1].get("role") == "assistant":
+            messages.append({"role": "user", "content": "(weiter)"})
+        body = {"model": model,
+                "messages": [{"role": "system", "content": system}] + messages,
+                "temperature": float(bot.get("temperature", 0.4)),
+                "max_tokens": 1500}
+        if pre == "openrouter":
+            # Denken aus (Funk braucht kurze, schnelle Antworten); Modelle, die
+            # immer denken, lehnen es ab oder ignorieren es (siehe 400-Rueckfall unten)
+            body["reasoning"] = {"enabled": False}
+        for versuch in range(2):
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as sess:
+                    async with sess.post(f"{url}/chat/completions", json=body,
+                                         headers={"Authorization": f"Bearer {key}"}) as resp:
+                        status = resp.status
+                        data = await resp.json(content_type=None)
+            except Exception as e:
+                log.warning("KI-Funker: %s nicht erreichbar: %s", name, e)
+                self._llm_fehler_merken(room_name, trace_ts, f"{name} nicht erreichbar: {e}")
+                return ""
+            if status == 200 and isinstance(data, dict):
+                inhalt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                if isinstance(inhalt, list):
+                    inhalt = "".join(t.get("text", "") for t in inhalt
+                                     if isinstance(t, dict) and t.get("type") == "text")
+                text = re.sub(r"\s{2,}", " ", self._EMOJI_RE.sub("", str(inhalt))).strip()
+                if not text:
+                    ch = (data.get("choices") or [{}])[0]
+                    msg = ch.get("message") or {}
+                    grund = (f"leere Antwort, Abbruchgrund {ch.get('finish_reason')}"
+                             + (", nur Denktext" if (msg.get("reasoning") or msg.get("reasoning_content")) else "")
+                             + (f", Fehler {data['error']}" if data.get("error") else ""))
+                    log.warning("KI-Funker %s (%s): %s", name, model, grund)
+                    self._llm_fehler_merken(room_name, trace_ts, f"{name} {model}: {grund}"[:200])
+                return text
+            fehler = data.get("error") or data.get("message") or data if isinstance(data, dict) else data
+            if isinstance(fehler, dict):
+                fehler = fehler.get("message") or fehler
+            fehler = str(fehler)[:160]
+            if status == 400 and "reasoning" in body and "reasoning" in str(fehler).lower():
+                body.pop("reasoning")          # Modell kennt den Parameter nicht
+                continue
+            if status in (429, 500, 502, 503) and versuch == 0:
+                await asyncio.sleep(2)
+                continue
+            log.warning("KI-Funker %s HTTP %d: %s", name, status, fehler)
+            self._llm_fehler_merken(room_name, trace_ts, f"{name} HTTP {status}: {fehler}")
+            return ""
+        return ""
+
     async def _llm_mistral(self, bot: dict, system: str, messages: list,
                            room_name: str = "", trace_ts: float | None = None) -> str:
         """Chat-Aufruf an die Mistral-API (OpenAI-artig). Large 4 denkt immer
@@ -8998,6 +9151,7 @@ class TXServer:
 
     def _llm_fehler_merken(self, room_name: str, trace_ts, text: str) -> None:
         """Fuer _bot_reply: leere Antwort war ein Fehler, kein SKIP."""
+        self._llm_fehler_letzt = (time.time(), text)      # fuer den Trockentest
         if room_name and trace_ts is not None:
             self._debug_trace_get(room_name, trace_ts)["llm_fehler"] = text
 
@@ -9170,19 +9324,31 @@ class TXServer:
         # loeschte sonst die gute vorhandene Probe (2026-10-19 Review-Fund)
         wav_path   = voices_dir / f".{spk}-{uuid.uuid4().hex[:8]}.wav"
 
-        # Browser-Audio (webm/opus/wav) → 24 kHz mono s16, normalisiert
-        ffm = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-i", "pipe:0",
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-ar", "24000", "-ac", "1", "-sample_fmt", "s16",
-            str(wav_path),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await ffm.communicate(input=raw)
+        # Browser-Audio (webm/opus/wav/mp4) → 24 kHz mono s16, normalisiert.
+        # Ueber eine Zwischendatei statt Pipe: iPad-Safari nimmt MP4/AAC auf,
+        # und ffmpeg braucht dafuer eine lesbare (seekbare) Eingabe.
+        roh_path = voices_dir / f".roh-{uuid.uuid4().hex[:8]}"
+        roh_path.write_bytes(raw)
+        try:
+            ffm = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-y", "-i", str(roh_path),
+                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-ar", "24000", "-ac", "1", "-sample_fmt", "s16",
+                str(wav_path),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, ffm_err = await asyncio.wait_for(ffm.communicate(), 60)
+        except Exception as e:
+            roh_path.unlink(missing_ok=True)
+            wav_path.unlink(missing_ok=True)
+            return web.json_response({"error": f"Audio-Konvertierung: {e}"}, status=500)
+        finally:
+            roh_path.unlink(missing_ok=True)
         if ffm.returncode != 0 or not wav_path.exists():
             wav_path.unlink(missing_ok=True)
+            log.warning("Stimm-Sample: ffmpeg rc=%s: %s", ffm.returncode,
+                        (ffm_err or b"").decode("utf-8", "replace")[-200:])
             return web.json_response({"error": "Audio-Konvertierung fehlgeschlagen"},
                                      status=400)
         import wave as _wave
@@ -9442,6 +9608,18 @@ class TXServer:
                 k = body["ollama_cloud_api_key"].strip()
                 if k != self._TOKEN_MASK:
                     bot["ollama_cloud_api_key"] = k
+            if isinstance(body.get("grok_model"), str) and body["grok_model"].strip():
+                bot["grok_model"] = body["grok_model"].strip()
+            if "grok_api_key" in body and isinstance(body["grok_api_key"], str):
+                k = body["grok_api_key"].strip()
+                if k != self._TOKEN_MASK:
+                    bot["grok_api_key"] = k
+            if isinstance(body.get("openrouter_model"), str) and body["openrouter_model"].strip():
+                bot["openrouter_model"] = body["openrouter_model"].strip()
+            if "openrouter_api_key" in body and isinstance(body["openrouter_api_key"], str):
+                k = body["openrouter_api_key"].strip()
+                if k != self._TOKEN_MASK:
+                    bot["openrouter_api_key"] = k
             if "ausweich_nach_s" in body:
                 try:
                     bot["ausweich_nach_s"] = self._begrenzt("bot", "ausweich_nach_s", body["ausweich_nach_s"])
@@ -9606,7 +9784,7 @@ class TXServer:
         out["ollama_token"]   = self._TOKEN_MASK if bot.get("ollama_token") else ""
         out["gemini_api_key"] = self._TOKEN_MASK if bot.get("gemini_api_key") else ""
         for geheim in ("mistral_api_key", "openrouter_api_key", "ollama_cloud_api_key",
-                       "anthropic_api_key"):
+                       "anthropic_api_key", "grok_api_key"):
             if geheim in out:
                 out[geheim] = self._TOKEN_MASK if bot.get(geheim) else ""
         out.setdefault("mistral_model", "ministral-14b-latest")
@@ -9619,6 +9797,8 @@ class TXServer:
         out.setdefault("ausweich_nach_s", 15)
         out.setdefault("ausweich2_provider", "")
         out.setdefault("ollama_cloud_model", "beam")
+        out.setdefault("grok_model", "grok-4-fast-non-reasoning")
+        out.setdefault("openrouter_model", "google/gemma-4-31b-it:free")
         # Leere System-Anweisung → Standardvorlage anzeigen (zum Anpassen)
         if not (out.get("system_prompt") or "").strip():
             out["system_prompt"] = self._BOT_SYSTEM_DEFAULT
@@ -9910,7 +10090,8 @@ class TXServer:
     # keine neue Struktur, damit der uebrige Code unveraendert liest.
     _KI_SCHLUESSEL = {"mistral": "mistral_api_key", "gemini": "gemini_api_key",
                       "openrouter": "openrouter_api_key", "box": "ollama_token",
-                      "ollama_cloud": "ollama_cloud_api_key", "anthropic": "anthropic_api_key"}
+                      "ollama_cloud": "ollama_cloud_api_key", "anthropic": "anthropic_api_key",
+                      "grok": "grok_api_key"}
 
     def _ki_kette(self) -> list:
         """Ablauf bei Ausfall in Klartext (Anzeige oben auf der Seite)."""
@@ -9984,6 +10165,9 @@ class TXServer:
                  "hinweis": "ohne Guthaben nur beam (vorübergehend gratis)"
                             + (", gesperrt bis " + time.strftime("%H:%M", time.localtime(self._cloud_gesperrt_bis))
                                if time.time() < self._cloud_gesperrt_bis else "")},
+                {"id": "grok", "name": "Grok (xAI, USA)", "schluessel": maske("grok_api_key"),
+                 "url": b.get("grok_url") or "https://api.x.ai/v1",
+                 "hinweis": "OpenAI-kompatible API; Adresse in voice.bot.grok_url (Standard xAI)"},
                 {"id": "gemini", "name": "Google Gemini", "schluessel": maske("gemini_api_key"),
                  "hinweis": "kostenlos nur mit Datennutzung durch Google"},
                 {"id": "openrouter", "name": "OpenRouter", "schluessel": maske("openrouter_api_key"),
@@ -10010,8 +10194,15 @@ class TXServer:
                  "info": "Mistral: geklonte Stimme aus stimmen_ref/ ("
                          + (", ".join(sorted(p.stem for p in self._STIMMEN_REF.glob("*.wav"))) or "keine")
                          + "), danach Piper lokal (andere Stimme)"},
-                {"id": "rueckblick", "name": "Rückblick, Nachgang, Vorwärmen", "anbieter": "box",
-                 "modell": b.get("ollama_model"), "fest": True, "info": "immer die GPU-Box"},
+                {"id": "rueckblick", "name": "Rückblick, Nachgang, Pläne, Vorwärmen", "anbieter": "box",
+                 "modell": b.get("ollama_model"), "fest": True,
+                 "info": "immer zuerst die GPU-Box (Vorwärmen nur dort); Ausweich darunter"},
+                {"id": "hintergrund_ausweich", "name": "Ausweich für Rückblick, Nachgang, Pläne",
+                 "anbieter": (b.get("hintergrund_ausweich") or "aus") if (b.get("hintergrund_ausweich") or "") in self._HG_AUSWEICH else "aus",
+                 "modell": b.get("hintergrund_ausweich_modell") or "",
+                 "optionen": ["aus", *self._HG_AUSWEICH],
+                 "modelle": {"aus": "", **{a: self._KETTE_STD[a] for a in self._HG_AUSWEICH}},
+                 "info": "springt ein, wenn die GPU-Box bei diesen Hintergrundaufgaben ausfällt oder nichts liefert"},
                 {"id": "sprecher", "name": "Sprecher-Erkennung (ECAPA)", "anbieter": "box", "fest": True,
                  "info": (v.get("speaker_id") or {}).get("server_url") or ""},
                 {"id": "websuche", "name": "Websuche (SearXNG)", "anbieter": "lokal", "fest": True,
@@ -10043,6 +10234,14 @@ class TXServer:
                                         headers={"Authorization": f"Bearer {key}"}) as r:
                         d = await r.json(content_type=None)
                         return r.status == 200, f"{len(d.get('data') or [])} Modelle" if r.status == 200 else str(d)[:120]
+                if aid == "grok":
+                    async with sess.get((b.get("grok_url") or "https://api.x.ai/v1").rstrip("/") + "/models",
+                                        headers={"Authorization": f"Bearer {key}"}) as r:
+                        d = await r.json(content_type=None)
+                        if r.status != 200:
+                            return False, str((d.get("error") if isinstance(d, dict) else d) or r.status)[:120]
+                        namen = sorted(str(m.get("id")) for m in (d.get("data") or []) if m.get("id"))
+                        return True, f"{len(namen)} Modelle: " + ", ".join(namen)[:300]
                 if aid == "ollama_cloud":
                     async with sess.get("https://ollama.com/api/tags",
                                         headers={"Authorization": f"Bearer {key}"}) as r:
@@ -10133,7 +10332,8 @@ class TXServer:
         if modell.strip():
             b[self._KETTE_FELD[an]] = modell.strip()[:80]
         fn = {"ollama": self._llm_ollama, "gemini": self._llm_gemini, "anthropic": self._llm_anthropic,
-              "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud}[an]
+              "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud,
+              "grok": self._llm_grok, "openrouter": self._llm_openrouter}[an]
         t0 = time.time()
         x = ""
         try:
@@ -10163,6 +10363,11 @@ class TXServer:
                       "anthropic": self._llm_anthropic,
                       "ollama_cloud": self._llm_ollama_cloud}.get(an, self._llm_ollama)
                 return antwort(await asyncio.wait_for(fn(b, system, frage), 70))
+            if aid == "hintergrund_ausweich":
+                an = (b.get("hintergrund_ausweich") or "").strip().lower()
+                if an not in self._HG_AUSWEICH:
+                    return False, "kein Ausweich eingestellt"
+                return await self._kette_stufe_testen(an, b.get("hintergrund_ausweich_modell") or "")
             if aid == "antworten_ausweich":
                 if not (b.get("mistral_api_key") or "").strip():
                     return False, "kein Mistral-Schlüssel"
@@ -10342,6 +10547,15 @@ class TXServer:
                     fehler = self._cfg_ganz_auf_platte(aenderung_whisper)
                     if fehler:
                         return web.json_response({"error": fehler}, status=500)
+                elif a == "hintergrund_ausweich" and (an == "aus" or an in self._HG_AUSWEICH):
+                    _sk = self._KETTE_SCHLUESSEL.get(an)
+                    if _sk and not (v0.get("bot", {}).get(_sk) or "").strip():
+                        return web.json_response({"error": f"{self._KETTE_NAME[an]}: erst den Schlüssel eintragen"}, status=400)
+
+                    def aenderung(v: dict) -> None:
+                        bb = v.setdefault("bot", {})
+                        bb["hintergrund_ausweich"] = "" if an == "aus" else an
+                        bb["hintergrund_ausweich_modell"] = "" if an == "aus" else modell
                 elif a == "antworten_ausweich" and an in ("aus", "mistral"):
                     def aenderung(v: dict) -> None:
                         bb = v.setdefault("bot", {})
@@ -10436,11 +10650,29 @@ class TXServer:
                 return web.json_response({"error": "datum muss JJJJ-MM-TT sein"}, status=400)
             if self._rueckblick_laeuft:
                 return web.json_response({"error": "Rückblick wird gerade schon gebaut"}, status=409)
-            fehler = await self._rueckblick_bauen(datum, gruppe)
+            # Im Hintergrund bauen (dauert Minuten; die Seite fragt den Stand ab) --
+            # sonst bricht die Verbindung vorher ab (Browser/Proxy-Zeitgrenze)
+            self._rb_letzt = {"datum": datum, "fehler": None, "fertig": False}
+
+            async def _lauf(datum=datum, gruppe=gruppe):
+                try:
+                    self._rb_letzt["fehler"] = await self._rueckblick_bauen(datum, gruppe)
+                except Exception as e:
+                    log.exception("Rückblick bauen")
+                    self._rb_letzt["fehler"] = f"{type(e).__name__}: {str(e)[:120]}"
+                finally:
+                    self._rb_letzt["fertig"] = True
+            self._rb_task = asyncio.create_task(_lauf())
+            await asyncio.sleep(0.2)
+            fehler = None
         tage = dict(self._rb_tage(gruppe)) if (not gruppe or gruppe in self._gruppen()) else {}
+        letzt = getattr(self, "_rb_letzt", None) or {}
         return web.json_response({
             "tage": [dict(v, datum=k) for k, v in sorted(tage.items(), reverse=True)],
             "gruppe": gruppe, "gruppen": sorted(self._gruppen()),
+            "laeuft": bool(self._rueckblick_laeuft),
+            "gestartet": request.method == "POST",
+            "letzter": letzt,
             "fehler": fehler})
 
     async def handle_admin_bot_probe(self, request):
@@ -10510,6 +10742,21 @@ class TXServer:
             _BOT_KONTEXT.reset(tok)
             _BOT_RAUM.reset(rtok)
 
+    def _test_modell(self, bot: dict, body: dict) -> tuple:
+        """Anderes Modell nur fuer einen Probelauf (nichts wird gespeichert):
+        body.anbieter + body.modell -> Kette mit genau dieser einen Stufe.
+        Rueckgabe (bot, anbieter, fehlertext)."""
+        an = str(body.get("anbieter") or "").strip().lower()
+        if not an:
+            return bot, "", ""
+        if an not in self._KETTE_FELD:
+            return bot, an, "unbekannter Anbieter"
+        sk = self._KETTE_SCHLUESSEL.get(an)
+        if sk and not (bot.get(sk) or "").strip():
+            return bot, an, f"{self._KETTE_NAME[an]}: kein Schlüssel eingetragen"
+        return (dict(bot, kette=[{"anbieter": an, "modell": str(body.get("modell") or "").strip()[:80],
+                                  "nach_s": 0}]), an, "")
+
     async def _admin_bot_test_einer(self, request):
         """Trockenlauf: Satz einwerfen → Entscheidung + Antwort (sendet NICHT).
 
@@ -10525,6 +10772,9 @@ class TXServer:
         if not text:
             return web.json_response({"error": "kein Text"}, status=400)
         bot       = self._bot_cfg()
+        bot, _an, fehl = self._test_modell(bot, body)
+        if fehl:
+            return web.json_response({"error": fehl}, status=400)
         room_name = (body.get("room") or "").strip()
         hist      = list(self._room_hist.get(room_name, []))
         hist.append((time.time(), body.get("from") or "Testfunker", text))
@@ -10548,12 +10798,16 @@ class TXServer:
                                              search_query=search_query)
         answer, stimmung = self._emotion_abtrennen(answer or "", bot)   # wie live
         answer = answer.strip()
+        _fl = getattr(self, "_llm_fehler_letzt", None)
+        _fehler = _fl[1] if (not answer and _fl and _fl[0] >= t0) else ""
         return web.json_response({
+            "fehler": _fehler,
             "would_reply": bool(answer),
             "answer": answer or "SKIP",
             "stimmung": stimmung,
             "raw": raw,
             "search_query": search_query,
+            "ki": (self._KETTE_NAME.get(_an, "") + (" · " + str(body.get("modell") or "").strip() if _an else "")).strip(" ·"),
             "seconds": round(time.time() - t0, 1)})
 
     # ── Spielwiese (10.11.2026) ────────────────────────────────────────────
@@ -10582,7 +10836,8 @@ class TXServer:
                        # Freie Themen teils aus einem Wikipedia-Zufallsartikel (11.11.)
                        "wikipedia": True}
     _SPIEL_MODELL_FELD = {"ollama": "ollama_model", "mistral": "mistral_model",
-                          "ollama_cloud": "ollama_cloud_model", "gemini": "gemini_model"}
+                          "ollama_cloud": "ollama_cloud_model", "gemini": "gemini_model",
+                          "grok": "grok_model", "openrouter": "openrouter_model"}
     _SPIEL_START = "Du wohnst mit {andere} im selben Haus, jeder in seiner eigenen Wohnung. Ihr funkt miteinander, jeder mit dem Funkgerät bei sich zu Hause, zum Beispiel im Wohnzimmer, in der Küche oder im Schlafzimmer.. Fang ein lockeres Gespräch mit {andere} an{thema}."
     _SPIEL_WEITER = ("{von} unterhält sich mit dir{thema}. Antworte {von} wie in einem normalen Gespräch "
                      "zu zweit und bring etwas Neues ein: eine eigene Meinung, eine Erfahrung oder eine Frage.")
@@ -10639,15 +10894,19 @@ class TXServer:
         modell = str(c.get("modell") or "").strip()
         if modell:
             bot[feld] = modell
+        if an in ("grok", "openrouter") and (bot.get(an + "_api_key") or "").strip():
+            # diese Anbieter kennt nur die Kette: Kette mit genau einer Stufe
+            bot["kette"] = [{"anbieter": an, "modell": bot.get(feld) or "", "nach_s": 0}]
         return bot
 
     def _spiel_ki_text(self, c: dict) -> str:
         b = self._spiel_ki({**self._BOT_DEFAULTS, **self.cfg.get("voice", {}).get("bot", {})}, c)
         an = (b.get("provider") or "ollama").strip().lower()
         std = {"mistral": "ministral-14b-latest", "ollama_cloud": "beam",
-               "gemini": "gemini-flash-lite-latest"}.get(an, "")
+               "gemini": "gemini-flash-lite-latest",
+               "grok": self._KETTE_STD["grok"], "openrouter": self._KETTE_STD["openrouter"]}.get(an, "")
         name = {"ollama": "GPU-Box", "mistral": "Mistral", "ollama_cloud": "Ollama Cloud",
-                "gemini": "Gemini"}.get(an, an)
+                "gemini": "Gemini", "grok": "Grok (xAI)", "openrouter": "OpenRouter"}.get(an, an)
         return f"{name} · {b.get(self._SPIEL_MODELL_FELD.get(an, '')) or std}"
 
     async def _spiel_modelle(self) -> dict:
@@ -10675,7 +10934,13 @@ class TXServer:
                "ollama_cloud": [b.get("ollama_cloud_model") or "beam"]
                                if (b.get("ollama_cloud_api_key") or "").strip() else [],
                "gemini": [b.get("gemini_model") or "gemini-flash-lite-latest"]
-                         if (b.get("gemini_api_key") or "").strip() else []}
+                         if (b.get("gemini_api_key") or "").strip() else [],
+               "grok": [b.get("grok_model") or self._KETTE_STD["grok"]]
+                       if (b.get("grok_api_key") or "").strip() else [],
+               "openrouter": [b.get("openrouter_model") or self._KETTE_STD["openrouter"],
+                              "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free",
+                              "nvidia/nemotron-3.5-lightning:free"]
+                             if (b.get("openrouter_api_key") or "").strip() else []}
         self._spiel_modelle_cache = (time.time(), out)
         return out
 
@@ -11408,6 +11673,9 @@ class TXServer:
         tok = self._bot_im(bid)
         try:
             bot = self._bot_cfg()
+            bot, _an, fehl = self._test_modell(bot, body)
+            if fehl:
+                return web.json_response({"error": fehl}, status=400)
             name = bot.get("name") or "Robert"
             t = time.time() - 15 * len(verlauf)
             hist = []
