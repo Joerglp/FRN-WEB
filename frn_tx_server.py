@@ -5668,7 +5668,7 @@ class TXServer:
         return f"{wann}: {t1} gegen {t2} (noch nicht gespielt)"
 
     async def _bot_fussball_panel(self, frage: str, nurteam: bool = False,
-                                  timeout: float = 15) -> str:
+                                  timeout: float = 30) -> str:
         """Auskunft aus dem Fussball-Panel (api/robert.php): alle Wettbewerbe,
         Live-Stand, geprueft gegen mehrere Quellen. Der Endpunkt gilt nur im
         Heimnetz, deshalb lokal ueber Traefik mit Host-Header. "" bei Fehler
@@ -5722,7 +5722,10 @@ class TXServer:
                         log.info("Fussball-Panel aufgewaermt (%.1fs)", dt)
                 except Exception as e:
                     log.debug("Fussball-Panel-Aufwaermen: %s", e)
-            await asyncio.sleep(240)
+            # Das Panel haelt seinen Cache nur 5 Min.; der Abruf selbst kostet kalt
+            # 13-23 s. Aufwaermen deshalb oefter, sonst liegt zwischen Ablauf und
+            # naechstem Lauf eine kalte Luecke (09.12. 20:53: Frage ins Zeitlimit)
+            await asyncio.sleep(60)
 
     async def _bot_fussball(self, frage: str) -> str:
         """Spielplan/Ergebnisse/Tabelle der genannten Mannschaft(en) aus
@@ -6174,8 +6177,10 @@ class TXServer:
             stand = f" (Stand {self._WOCHENTAGE[d.weekday()]}, {d:%d.%m.%Y}, {uhr} Uhr)"
         except ValueError:
             stand = ""
-        # Fussball nur fuer Claude (grosser Kontext); gemma4 bleibt knapp
-        claude = (bot.get("provider") or "ollama").strip().lower() == "anthropic"
+        # Fussball nur fuer Cloud-Modelle (grosser Kontext); die GPU-Box (gemma4)
+        # bleibt knapp. Frueher nur bei Claude -- mit Gemini als erster Stufe
+        # fehlten dadurch die Spiele des Tages (09.12.: Champions League unbekannt)
+        claude = (bot.get("provider") or "ollama").strip().lower() != "ollama"
         teile = [v for k, v in themen.items() if k != "fussball" or claude]
         if not teile:
             return ""
@@ -6203,7 +6208,9 @@ class TXServer:
             # Fussball-Panel zuerst (Vereine, Ligen, Pokal; Nationalteams fuehrt das Panel nur als Kuerzel). Ohne ausdrueckliche Liga-/Pokal-Frage nur, wenn eine
             # Mannschaft erkannt wird -- sonst bleibt es bei der bisherigen Abfrage.
             offen_ok = bool(self._BOT_LIGA_RE.search(query or "")
-                            or re.search(r"champions|europa ?league|pokal|supercup|nations ?league",
+                            or re.search(r"champions|europa ?league|pokal|supercup|nations ?league|"
+                                         r"fu(?:ß|ss)ball|wer spielt (?:heute|gleich|morgen|da)|spielt heute|heute spiel|"
+                                         r"spiele heute|spiele morgen|spiele gleich|\btipp",
                                          (query or "").lower()))
             w = await self._bot_fussball_panel(query, nurteam=not offen_ok)
             if w:
