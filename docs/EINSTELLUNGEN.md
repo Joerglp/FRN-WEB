@@ -1,6 +1,6 @@
 # Einstellungen – wo steht was, wo wird es geregelt
 
-*Automatisch erzeugt mit `python3 docs/gen_einstellungen.py` (Stand 03.12.2026). Nicht von Hand ändern – Änderungen gehören in den Code bzw. die Admin-Seite, danach Skript neu laufen lassen.*
+*Automatisch erzeugt mit `python3 docs/gen_einstellungen.py` (Stand 10.12.2026). Nicht von Hand ändern – Änderungen gehören in den Code bzw. die Admin-Seite, danach Skript neu laufen lassen.*
 Geheimnisse (Token, Passwörter, API-Schlüssel) stehen hier nie im Klartext.
 
 ## 1. Wo liegt welche Datei
@@ -41,7 +41,7 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` zuerst die
 | `only_when_addressed` | false |  | Robert › KI-Funker | abweichend | Zweiter Schalter neben "enabled": antwortet dann NUR, wenn sein Name faellt -- nicht im laufenden Gespraech, nicht auf allgemeine Anrufe, nicht nach langer Funkstille (User-Wunsch 2026-09-16). |
 | `follow_up_window_s` | 120 | 0 … 3600 | Robert › KI-Funker › „Anschlussfragen (Sek.)“ | = Standard | Anschlussfragen bei "nur auf Ansprache" (2026-09-24): nachdem Robert geantwortet hat, zaehlt sein Name fuer diese Zeit als gefallen -- man kann ihm also antworten, ohne ihn jedes Mal neu zu rufen. 0 = aus (dann muss der Name wirklich in jedem Spruch stehen). |
 | `follow_up_max` | 3 | 0 … 50 | Robert › KI-Funker › „Max. Anschluss-Antworten“ | = Standard |  |
-| `antwort_verfall_s` | 30 | 0 … 600 | Robert › KI-Funker › „Antwort verfällt nach (Sek.)“ | — | Antwort auf einen Namensruf verfaellt, wenn sie vor dem Senden aelter als so viele Sekunden ist (Kanal belegt) UND inzwischen jemand anderes gesprochen hat. 0 = nie verwerfen. |
+| `antwort_verfall_s` | 30 | 0 … 600 | Robert › KI-Funker › „Antwort verfällt nach (Sek.)“ | = Standard | Antwort auf einen Namensruf verfaellt, wenn sie vor dem Senden aelter als so viele Sekunden ist (Kanal belegt) UND inzwischen jemand anderes gesprochen hat. 0 = nie verwerfen. |
 | `history_max_age_s` | 10800 | 600 … 86400 | Robert › KI-Funker | = Standard | Wie weit der Verlauf hoechstens zurueckreicht (Sekunden). Die Anzahl begrenzt history_len; diese Grenze wirkt nur in ruhigen Phasen. |
 | `begruessung_enabled` | true |  | Robert › KI-Funker | abweichend | Robert meldet sich einmal in der Runde, wenn nach laengerer Ruhe wieder Betrieb ist -- nicht sofort, sondern wenn sich ein Gespraech entwickelt hat, nach zufaelliger Wartezeit, in einer Funkpause. |
 | `begruessung_ruhe_h` | 3 | 0.5 … 48 | Robert › KI-Funker | abweichend | so lange Ruhe vorher = "wieder da" |
@@ -99,7 +99,7 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` zuerst die
 | `names` | ["jörg"] |  | Robert › Namens-Antwort › „Standard-Trigger-Wörter“ | abweichend |  |
 | `ignore_callsigns` | ["tx-", "stream-", "stream,", "stream2,", "stream3,", "web-"… |  | Robert › Namens-Antwort › „Ignorierte Rufzeichen-Präfixe“ | abweichend |  |
 | `cooldown_s` | 90 | 0 … 3600 | Robert › Namens-Antwort › „Cooldown (Sek.)“ | = Standard |  |
-| `ollama_url` | http://192.0.0.17:11434 |  | Robert › Namens-Antwort › „Ollama-Server“ | abweichend |  |
+| `ollama_url` | http://127.0.0.1:11434 |  | Robert › Namens-Antwort › „Ollama-Server“ | abweichend |  |
 | `ollama_model` | llama3.2:3B |  | Robert › Namens-Antwort › „KI-Modell“ | abweichend |  |
 | `ollama_token` |  |  |  | — |  |
 | `persona` | Du bist Jörg, ein CB-Funker aus Eickelborn (Kanal 74). |  | Robert › Namens-Antwort › „Standard-Persona“ | = Standard |  |
@@ -108,14 +108,14 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` zuerst die
 
 | Schlüssel | Standard | Grenzen | Admin-Ort | in config.json | Bedeutung |
 |---|---|---|---|---|---|
-| `enabled` | false |  | Robert › Spielwiese | abweichend | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
+| `enabled` | false |  | Robert › Spielwiese | = Standard | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
 | `raum` | KI-Raum |  | Robert › Spielwiese | = Standard | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
 | `pause_min` | 45 |  | Robert › Spielwiese | abweichend | Robert und Susi unterhalten sich ab und zu im eigenen Hausraum (KI-Raum), echt per Sprache. Je Gespraech ein neues Thema (eigene Liste, Schlagzeilen oder frei gewaehlt), 4-8 Wechsel, dann Pause. Spricht ein Mensch im Raum, hoert die Spielwiese auf und die normale Antwortlogik uebernimmt. |
-| `pause_max` | 90 |  | Robert › Spielwiese | = Standard |  |
+| `pause_max` | 90 |  | Robert › Spielwiese | abweichend |  |
 | `wechsel_min` | 4 |  | Robert › Spielwiese | abweichend |  |
 | `wechsel_max` | 8 |  | Robert › Spielwiese | abweichend |  |
-| `von` | 08:00 |  | Robert › Spielwiese | = Standard |  |
-| `bis` | 21:00 |  | Robert › Spielwiese | = Standard |  |
+| `von` | 08:00 |  | Robert › Spielwiese | abweichend |  |
+| `bis` | 21:00 |  | Robert › Spielwiese | abweichend |  |
 | `themen` | [] |  | Robert › Spielwiese | = Standard |  |
 | `nachrichten` | true |  | Robert › Spielwiese | = Standard |  |
 | `ruhe_nach_mensch_s` | 600 |  | Robert › Spielwiese | = Standard |  |
@@ -150,6 +150,10 @@ Claude Haiku (`anthropic`) → bei Fehler oder nach `ausweich_nach_s` zuerst die
 | `prompt_zusatz` | Gruppe, 1 Einträge |  | Zusatztext je Sprachmodell-Dienst, wird an den gemeinsamen Prompt gehängt (`_prompt_zusatz`). |
 | `fussball_panel_url` | (gesetzt) |  | Adresse des Fußball-Panels (Ergebnisse für das Tagesprogramm). |
 | `anthropic_stream` | true | Robert › KI-Funker | Antwort als Strom abrufen, damit der erste Satz früh gesendet werden kann (`_Vorstart`). |
+| `anthropic_effort` | low | Robert › KI-Funker › „Denkaufwand“ |  |
+| `anthropic_cache` | true | Robert › KI-Funker |  |
+| `hintergrund_ausweich` | gemini |  |  |
+| `hintergrund_ausweich_modell` | gemini-flash-lite-latest |  |  |
 
 ## 5. Übrige Bereiche von `config.json`
 

@@ -52,7 +52,7 @@
     },
     "archive_denoise": {"enabled": false, "url": "", "timeout_s": 20},
     "bot": {
-      "_comment": "Autonomer KI-Funker: hoert mit und antwortet selbststaendig per Stimme. Zum Aktivieren enabled=true. provider = Sprachmodell: anthropic (Claude, empfohlen), mistral, gemini, ollama_cloud oder ollama (eigener Server, ollama_url). kette = frei sortierbare Modell-Reihenfolge [{anbieter, modell, nach_s}], einstellbar im Admin unter KI-Dienste > Antwort-Kette (ersetzt provider und die Ausweich-Felder, sobald gespeichert). ausweich_provider/ausweich2_provider = alter Aufbau: Ersatz bei Ausfall oder wenn die Antwort laenger als ausweich_nach_s Sekunden dauert. only_when_addressed=true: antwortet nur, wenn sein Name faellt. speaker = Sprecher-ID des TTS-Servers. Alle Werte aenderbar im Admin unter Robert > KI-Funker; Schluessel nie ins Git.",
+      "_comment": "Autonomer KI-Funker: hoert mit und antwortet selbststaendig per Stimme. Zum Aktivieren enabled=true. provider = Sprachmodell: anthropic (Claude, empfohlen), mistral, gemini, ollama_cloud oder ollama (eigener Server, ollama_url). kette = frei sortierbare Modell-Reihenfolge [{anbieter (ollama, gemini, anthropic, mistral, ollama_cloud, grok, openrouter, openai), modell, nach_s}], einstellbar im Admin unter KI-Dienste > Antwort-Kette (ersetzt provider und die Ausweich-Felder, sobald gespeichert). hintergrund_ausweich(+_modell) = Ersatz fuer Rueckblick, Nachgang und Plaene, wenn die GPU-Box ausfaellt (gemini, mistral, ollama_cloud, grok, openrouter, openai). ausweich_provider/ausweich2_provider = alter Aufbau: Ersatz bei Ausfall oder wenn die Antwort laenger als ausweich_nach_s Sekunden dauert. only_when_addressed=true: antwortet nur, wenn sein Name faellt. speaker = Sprecher-ID des TTS-Servers. Alle Werte aenderbar im Admin unter Robert > KI-Funker; Schluessel nie ins Git.",
       "enabled": false,
       "name": "Robby",
       "speaker": "default",
@@ -74,6 +74,14 @@
       "mistral_model": "ministral-14b-latest",
       "gemini_api_key": "",
       "gemini_model": "gemini-flash-lite-latest",
+      "grok_api_key": "",
+      "grok_model": "grok-4-fast-non-reasoning",
+      "openrouter_api_key": "",
+      "openrouter_model": "google/gemma-4-31b-it:free",
+      "openai_api_key": "",
+      "openai_model": "gpt-5-mini",
+      "hintergrund_ausweich": "",
+      "hintergrund_ausweich_modell": "",
       "ausweich_provider": "",
       "ausweich2_provider": "",
       "ausweich_nach_s": 10
