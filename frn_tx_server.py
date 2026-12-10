@@ -6845,7 +6845,7 @@ class TXServer:
             zeilen.append(f"{datetime.fromtimestamp(ts):%H:%M} {wer}: {tx[:400]}")
         return zeilen
 
-    _HG_AUSWEICH = ("gemini", "mistral", "ollama_cloud", "grok", "openrouter")
+    _HG_AUSWEICH = ("gemini", "mistral", "ollama_cloud", "grok", "openrouter", "openai")
 
     @staticmethod
     def _zeilen_norm(text: str) -> list:
@@ -6900,7 +6900,7 @@ class TXServer:
                 b[self._KETTE_FELD[an]] = modell
             fn = {"gemini": self._llm_gemini, "mistral": self._llm_mistral,
                   "ollama_cloud": self._llm_ollama_cloud, "grok": self._llm_grok,
-                  "openrouter": self._llm_openrouter}[an]
+                  "openrouter": self._llm_openrouter, "openai": self._llm_openai}[an]
             sys2 = system + ("\n\nAntworte ausschließlich mit gültigem JSON, ohne weiteren Text."
                              if als_json else "")
             log.warning("Hintergrundjob: GPU-Box %s -- Ausweich %s",
@@ -8306,7 +8306,7 @@ class TXServer:
     _PROMPT_DIENSTE = (("anthropic", "Claude (Haiku)"), ("ollama", "GPU-Box (gemma4/Ollama)"),
                        ("mistral", "Mistral"), ("gemini", "Gemini"),
                        ("ollama_cloud", "Ollama Cloud"), ("grok", "Grok (xAI)"),
-                       ("openrouter", "OpenRouter"))
+                       ("openrouter", "OpenRouter"), ("openai", "ChatGPT (OpenAI)"))
 
     def _prompt_zusatz(self, bot: dict, dienst: str, system: str) -> str:
         """Haengt den Zusatz aus voice.bot.prompt_zusatz[dienst] an die gemeinsame
@@ -8383,17 +8383,18 @@ class TXServer:
                    "anthropic": "anthropic_model", "mistral": "mistral_model",
                    "ollama_cloud": "ollama_cloud_model",
                    "grok": "grok_model",
-                   "openrouter": "openrouter_model"}
+                   "openrouter": "openrouter_model", "openai": "openai_model"}
     _KETTE_NAME = {"ollama": "GPU-Box", "gemini": "Gemini", "anthropic": "Claude",
                    "mistral": "Mistral", "ollama_cloud": "Ollama Cloud", "grok": "Grok (xAI)",
-                   "openrouter": "OpenRouter"}
+                   "openrouter": "OpenRouter", "openai": "ChatGPT (OpenAI)"}
     _KETTE_STD = {"ollama": "", "gemini": "gemini-flash-lite-latest",
                   "anthropic": "claude-haiku-5-5", "mistral": "ministral-14b-latest",
                   "ollama_cloud": "beam", "grok": "grok-4-fast-non-reasoning",
-                  "openrouter": "google/gemma-4-31b-it:free"}
+                  "openrouter": "google/gemma-4-31b-it:free", "openai": "gpt-5-mini"}
     _KETTE_SCHLUESSEL = {"gemini": "gemini_api_key", "anthropic": "anthropic_api_key",
                          "mistral": "mistral_api_key", "ollama_cloud": "ollama_cloud_api_key",
-                         "grok": "grok_api_key", "openrouter": "openrouter_api_key"}
+                         "grok": "grok_api_key", "openrouter": "openrouter_api_key",
+                         "openai": "openai_api_key"}
 
     def _kette_modell(self, bot: dict, an: str) -> str:
         return (bot.get(self._KETTE_FELD.get(an, "")) or self._KETTE_STD.get(an, "") or "").strip()
@@ -8430,7 +8431,8 @@ class TXServer:
             return []
         fns = {"ollama": self._llm_ollama, "gemini": self._llm_gemini, "anthropic": self._llm_anthropic,
                "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud,
-               "grok": self._llm_grok, "openrouter": self._llm_openrouter}
+               "grok": self._llm_grok, "openrouter": self._llm_openrouter,
+               "openai": self._llm_openai}
         out = []
         for e in k:
             if not isinstance(e, dict):
@@ -8790,6 +8792,10 @@ class TXServer:
         return await self._llm_openai_art(bot, system, messages, room_name, trace_ts, "OpenRouter", "openrouter",
                                           "https://openrouter.ai/api/v1", "google/gemma-4-31b-it:free")
 
+    async def _llm_openai(self, bot, system, messages, room_name="", trace_ts=None) -> str:
+        return await self._llm_openai_art(bot, system, messages, room_name, trace_ts, "ChatGPT", "openai",
+                                          "https://api.openai.com/v1", "gpt-5-mini")
+
     async def _llm_openai_art(self, bot: dict, system: str, messages: list,
                               room_name: str, trace_ts, name: str, pre: str,
                               std_url: str, std_modell: str) -> str:
@@ -8806,11 +8812,16 @@ class TXServer:
                 "messages": [{"role": "system", "content": system}] + messages,
                 "temperature": float(bot.get("temperature", 0.4)),
                 "max_tokens": 1500}
+        if pre == "openai":
+            # neuere Modelle: max_completion_tokens, kaum Denken; aeltere lehnen das ab
+            # (siehe 400-Rueckfaelle unten)
+            body["max_completion_tokens"] = body.pop("max_tokens")
+            body["reasoning_effort"] = "minimal"
         if pre == "openrouter":
             # Denken aus (Funk braucht kurze, schnelle Antworten); Modelle, die
             # immer denken, lehnen es ab oder ignorieren es (siehe 400-Rueckfall unten)
             body["reasoning"] = {"enabled": False}
-        for versuch in range(2):
+        for versuch in range(4):
             try:
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as sess:
                     async with sess.post(f"{url}/chat/completions", json=body,
@@ -8843,6 +8854,16 @@ class TXServer:
             if status == 400 and "reasoning" in body and "reasoning" in str(fehler).lower():
                 body.pop("reasoning")          # Modell kennt den Parameter nicht
                 continue
+            if status == 400 and pre == "openai":
+                fl = str(fehler).lower()
+                if "reasoning_effort" in body and "reasoning_effort" in fl:
+                    body.pop("reasoning_effort"); continue
+                if "temperature" in body and "temperature" in fl:
+                    body.pop("temperature"); continue          # manche Modelle nur Standardwert
+                if "max_completion_tokens" in body and "max_completion_tokens" in fl:
+                    body["max_tokens"] = body.pop("max_completion_tokens"); continue
+                if "max_tokens" in body and "max_tokens" in fl:
+                    body["max_completion_tokens"] = body.pop("max_tokens"); continue
             if status in (429, 500, 502, 503) and versuch == 0:
                 await asyncio.sleep(2)
                 continue
@@ -9627,6 +9648,12 @@ class TXServer:
                 k = body["openrouter_api_key"].strip()
                 if k != self._TOKEN_MASK:
                     bot["openrouter_api_key"] = k
+            if isinstance(body.get("openai_model"), str) and body["openai_model"].strip():
+                bot["openai_model"] = body["openai_model"].strip()
+            if "openai_api_key" in body and isinstance(body["openai_api_key"], str):
+                k = body["openai_api_key"].strip()
+                if k != self._TOKEN_MASK:
+                    bot["openai_api_key"] = k
             if "ausweich_nach_s" in body:
                 try:
                     bot["ausweich_nach_s"] = self._begrenzt("bot", "ausweich_nach_s", body["ausweich_nach_s"])
@@ -9791,7 +9818,7 @@ class TXServer:
         out["ollama_token"]   = self._TOKEN_MASK if bot.get("ollama_token") else ""
         out["gemini_api_key"] = self._TOKEN_MASK if bot.get("gemini_api_key") else ""
         for geheim in ("mistral_api_key", "openrouter_api_key", "ollama_cloud_api_key",
-                       "anthropic_api_key", "grok_api_key"):
+                       "anthropic_api_key", "grok_api_key", "openai_api_key"):
             if geheim in out:
                 out[geheim] = self._TOKEN_MASK if bot.get(geheim) else ""
         out.setdefault("mistral_model", "ministral-14b-latest")
@@ -9806,6 +9833,7 @@ class TXServer:
         out.setdefault("ollama_cloud_model", "beam")
         out.setdefault("grok_model", "grok-4-fast-non-reasoning")
         out.setdefault("openrouter_model", "google/gemma-4-31b-it:free")
+        out.setdefault("openai_model", "gpt-5-mini")
         # Leere System-Anweisung → Standardvorlage anzeigen (zum Anpassen)
         if not (out.get("system_prompt") or "").strip():
             out["system_prompt"] = self._BOT_SYSTEM_DEFAULT
@@ -10098,7 +10126,7 @@ class TXServer:
     _KI_SCHLUESSEL = {"mistral": "mistral_api_key", "gemini": "gemini_api_key",
                       "openrouter": "openrouter_api_key", "box": "ollama_token",
                       "ollama_cloud": "ollama_cloud_api_key", "anthropic": "anthropic_api_key",
-                      "grok": "grok_api_key"}
+                      "grok": "grok_api_key", "openai": "openai_api_key"}
 
     def _ki_kette(self) -> list:
         """Ablauf bei Ausfall in Klartext (Anzeige oben auf der Seite)."""
@@ -10175,6 +10203,8 @@ class TXServer:
                 {"id": "grok", "name": "Grok (xAI, USA)", "schluessel": maske("grok_api_key"),
                  "url": b.get("grok_url") or "https://api.x.ai/v1",
                  "hinweis": "OpenAI-kompatible API; Adresse in voice.bot.grok_url (Standard xAI)"},
+                {"id": "openai", "name": "ChatGPT (OpenAI, USA)", "schluessel": maske("openai_api_key"),
+                 "hinweis": "kostenpflichtig je Token; Prüfen zeigt die verfügbaren Modelle"},
                 {"id": "gemini", "name": "Google Gemini", "schluessel": maske("gemini_api_key"),
                  "hinweis": "kostenlos nur mit Datennutzung durch Google"},
                 {"id": "openrouter", "name": "OpenRouter", "schluessel": maske("openrouter_api_key"),
@@ -10241,6 +10271,15 @@ class TXServer:
                                         headers={"Authorization": f"Bearer {key}"}) as r:
                         d = await r.json(content_type=None)
                         return r.status == 200, f"{len(d.get('data') or [])} Modelle" if r.status == 200 else str(d)[:120]
+                if aid == "openai":
+                    async with sess.get("https://api.openai.com/v1/models",
+                                        headers={"Authorization": f"Bearer {key}"}) as r:
+                        d = await r.json(content_type=None)
+                        if r.status != 200:
+                            return False, str(((d.get("error") or {}).get("message") if isinstance(d, dict) else d) or r.status)[:120]
+                        namen = sorted(str(m.get("id")) for m in (d.get("data") or [])
+                                       if str(m.get("id", "")).startswith(("gpt", "o1", "o3", "o4", "chatgpt")))
+                        return True, f"{len(namen)} Chat-Modelle: " + ", ".join(namen)[:300]
                 if aid == "grok":
                     async with sess.get((b.get("grok_url") or "https://api.x.ai/v1").rstrip("/") + "/models",
                                         headers={"Authorization": f"Bearer {key}"}) as r:
@@ -10340,7 +10379,8 @@ class TXServer:
             b[self._KETTE_FELD[an]] = modell.strip()[:80]
         fn = {"ollama": self._llm_ollama, "gemini": self._llm_gemini, "anthropic": self._llm_anthropic,
               "mistral": self._llm_mistral, "ollama_cloud": self._llm_ollama_cloud,
-              "grok": self._llm_grok, "openrouter": self._llm_openrouter}[an]
+              "grok": self._llm_grok, "openrouter": self._llm_openrouter,
+              "openai": self._llm_openai}[an]
         t0 = time.time()
         x = ""
         try:
@@ -10844,7 +10884,8 @@ class TXServer:
                        "wikipedia": True}
     _SPIEL_MODELL_FELD = {"ollama": "ollama_model", "mistral": "mistral_model",
                           "ollama_cloud": "ollama_cloud_model", "gemini": "gemini_model",
-                          "grok": "grok_model", "openrouter": "openrouter_model"}
+                          "grok": "grok_model", "openrouter": "openrouter_model",
+                          "openai": "openai_model"}
     _SPIEL_START = "Du wohnst mit {andere} im selben Haus, jeder in seiner eigenen Wohnung. Ihr funkt miteinander, jeder mit dem Funkgerät bei sich zu Hause, zum Beispiel im Wohnzimmer, in der Küche oder im Schlafzimmer.. Fang ein lockeres Gespräch mit {andere} an{thema}."
     _SPIEL_WEITER = ("{von} unterhält sich mit dir{thema}. Antworte {von} wie in einem normalen Gespräch "
                      "zu zweit und bring etwas Neues ein: eine eigene Meinung, eine Erfahrung oder eine Frage.")
@@ -10901,7 +10942,7 @@ class TXServer:
         modell = str(c.get("modell") or "").strip()
         if modell:
             bot[feld] = modell
-        if an in ("grok", "openrouter") and (bot.get(an + "_api_key") or "").strip():
+        if an in ("grok", "openrouter", "openai") and (bot.get(an + "_api_key") or "").strip():
             # diese Anbieter kennt nur die Kette: Kette mit genau einer Stufe
             bot["kette"] = [{"anbieter": an, "modell": bot.get(feld) or "", "nach_s": 0}]
         return bot
@@ -10911,9 +10952,10 @@ class TXServer:
         an = (b.get("provider") or "ollama").strip().lower()
         std = {"mistral": "ministral-14b-latest", "ollama_cloud": "beam",
                "gemini": "gemini-flash-lite-latest",
-               "grok": self._KETTE_STD["grok"], "openrouter": self._KETTE_STD["openrouter"]}.get(an, "")
+               "grok": self._KETTE_STD["grok"], "openrouter": self._KETTE_STD["openrouter"],
+               "openai": self._KETTE_STD["openai"]}.get(an, "")
         name = {"ollama": "GPU-Box", "mistral": "Mistral", "ollama_cloud": "Ollama Cloud",
-                "gemini": "Gemini", "grok": "Grok (xAI)", "openrouter": "OpenRouter"}.get(an, an)
+                "gemini": "Gemini", "grok": "Grok (xAI)", "openrouter": "OpenRouter", "openai": "ChatGPT"}.get(an, an)
         return f"{name} · {b.get(self._SPIEL_MODELL_FELD.get(an, '')) or std}"
 
     async def _spiel_modelle(self) -> dict:
@@ -10947,7 +10989,9 @@ class TXServer:
                "openrouter": [b.get("openrouter_model") or self._KETTE_STD["openrouter"],
                               "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free",
                               "nvidia/nemotron-3.5-lightning:free"]
-                             if (b.get("openrouter_api_key") or "").strip() else []}
+                             if (b.get("openrouter_api_key") or "").strip() else [],
+               "openai": [b.get("openai_model") or self._KETTE_STD["openai"]]
+                         if (b.get("openai_api_key") or "").strip() else []}
         self._spiel_modelle_cache = (time.time(), out)
         return out
 
