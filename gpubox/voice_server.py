@@ -138,18 +138,20 @@ def _get_latents(speaker: str):
     return gpt, emb
 
 
-def _infer(dev: str, text: str, language: str, speed: float, speaker: str):
+def _infer(dev: str, text: str, language: str, speed: float, speaker: str, params=None):
     gpt, emb = _get_latents(speaker)
+    kw = dict(temperature=0.6, repetition_penalty=3.0, top_k=50, top_p=0.85)
+    kw.update(params or {})   # nur wenn der Aufrufer (HA, niedrige Prioritaet) etwas vorgibt
     return _xtts.inference(
         text=text,
         language=language,
         gpt_cond_latent=gpt.to(dev),
         speaker_embedding=emb.to(dev),
-        temperature=0.6,
+        temperature=kw["temperature"],
         length_penalty=1.0,
-        repetition_penalty=3.0,
-        top_k=50,
-        top_p=0.85,
+        repetition_penalty=kw["repetition_penalty"],
+        top_k=kw["top_k"],
+        top_p=kw["top_p"],
         speed=speed,
         enable_text_splitting=True,
     )
@@ -181,7 +183,7 @@ def _trim_tail(wav: "np.ndarray", rate: int = 24000,
 
 
 def _synth_to_wav_bytes(text: str, language: str, speed: float,
-                        speaker: str = "default") -> bytes:
+                        speaker: str = "default", params=None) -> bytes:
     _load_model()
     import torch
 
@@ -192,7 +194,7 @@ def _synth_to_wav_bytes(text: str, language: str, speed: float,
         try:
             _xtts.to("cuda")
             try:
-                out = _infer("cuda", text, language, speed, speaker)
+                out = _infer("cuda", text, language, speed, speaker, params)
             finally:
                 _xtts.to("cpu")
                 torch.cuda.empty_cache()
@@ -204,13 +206,13 @@ def _synth_to_wav_bytes(text: str, language: str, speed: float,
                 except Exception:
                     pass
                 torch.cuda.empty_cache()
-                out = _infer("cpu", text, language, speed, speaker)
+                out = _infer("cpu", text, language, speed, speaker, params)
             else:
                 raise
     elif use_cuda:
-        out = _infer("cuda", text, language, speed, speaker)
+        out = _infer("cuda", text, language, speed, speaker, params)
     else:
-        out = _infer("cpu", text, language, speed, speaker)
+        out = _infer("cpu", text, language, speed, speaker, params)
 
     wav   = np.asarray(out["wav"], dtype=np.float32)
     wav   = _trim_tail(wav, rate=24000)
@@ -262,11 +264,33 @@ async def handle_tts(request: web.Request) -> web.Response:
     speed = max(0.5, min(2.0, speed))
 
     t0 = time.time()
+    # Niedrige Prioritaet (z.B. Home Assistant): erst starten, wenn der Server
+    # frei ist, damit FRN nie hinter einer HA-Anfrage in der Schlange steht.
+    params = None
+    if request.headers.get("X-Priority", "").lower() == "low":
+        if isinstance(data, dict) or hasattr(data, "get"):
+            lim = {"temperature": (0.1, 1.0), "repetition_penalty": (1.0, 10.0), "top_p": (0.1, 1.0), "top_k": (1, 100)}
+            params = {}
+            for k, (lo, hi) in lim.items():
+                try:
+                    v = float(data.get(k)) if data.get(k) not in (None, "") else None
+                except (TypeError, ValueError):
+                    v = None
+                if v is not None:
+                    v = max(lo, min(hi, v)); params[k] = int(v) if k == "top_k" else v
+        warte_bis = time.time() + 20
+        while _synth_lock.locked():
+            if time.time() > warte_bis:
+                return web.json_response({"error": "belegt"}, status=503,
+                                         headers={"Retry-After": "5"})
+            await asyncio.sleep(0.15)
+        if len(text) > 300:
+            text = text[:300]
     try:
         async with _synth_lock:
             loop = asyncio.get_running_loop()
             wav_bytes = await loop.run_in_executor(
-                None, _synth_to_wav_bytes, text, language, speed, speaker
+                None, _synth_to_wav_bytes, text, language, speed, speaker, params
             )
     except Exception as e:
         log.exception("TTS-Fehler")
@@ -359,6 +383,7 @@ async def handle_health(request: web.Request) -> web.Response:
         "device": DEVICE,
         "ref":    REF_WAV,
         "loaded": _xtts is not None,
+        "busy":   _synth_lock.locked(),
     }, status=200 if ref_ok else 503)
 
 
