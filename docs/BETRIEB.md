@@ -49,6 +49,8 @@ Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin �
 | Aufgabe | Wie |
 |---|---|
 | Robert/Susi an- oder ausschalten | Admin › Robert › KI-Funker (`enabled`), oder je Raum in der Raumtabelle |
+| Meldung, wenn ein KI-Funker aus-/eingeschaltet wird | `voice.benachrichtigung` in `config.json`: Telegram (`token`, `chat_id`) und/oder Webhook (`url`, optional `secret` als Header `X-FRN-Token`), Vorlage in `config/config.ai.json.example`. Webhook-Inhalt: `event` (`bot_off`/`bot_on`), `bot`, `room`, `source`, `text`, `time`. Dienst neu starten |
+| KI-Funker per Telegram steuern | `voice.benachrichtigung.telegram.steuerung: true` (eigener Bot, nur die eingetragene `chat_id` darf). Befehle: `/robert an\|aus [Raum]`, `/susi an\|aus [Raum]`, `/status`, `/hilfe`. Dienst neu starten |
 | Sprachmodell wechseln / Ausweichkette ändern | Admin › System › KI-Dienste (`provider`, `ausweich_provider`, `ausweich2_provider`) |
 | Whisper wieder lokal statt GPU-Box | `whisper.remote_url` leer lassen (langsam!), zurück: `http://<GPU-Box>:9001/transcribe` |
 | Neuen FRN-Raum/Stream | Abschnitt in `config.ini` `[streams]` + `systemctl enable --now frn-stream@<name>` (+ Konto, Raum im Admin) |

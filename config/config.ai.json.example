@@ -51,6 +51,14 @@
       "persona": "Du bist Max, ein freundlicher Funker."
     },
     "archive_denoise": {"enabled": false, "url": "", "timeout_s": 20},
+    "benachrichtigung": {
+      "_comment": "Nachricht, wenn ein KI-Funker ein- oder ausgeschaltet wird (Funkbefehl oder Admin-Seite). Telegram direkt (Bot bei @BotFather anlegen: token und chat_id) und/oder Webhook (POST-JSON, z.B. Home-Assistant-Webhook, ntfy, Discord). bei: aus, an oder beides. min_abstand_s: dieselbe Meldung hoechstens so oft. steuerung=true: Telegram-Befehle /robert an|aus [Raum], /susi ..., /status (nur aus chat_id; eigener Bot, nicht gleichzeitig von anderen Programmen abgefragt). Zugangsdaten nie ins Git.",
+      "enabled": false,
+      "bei": ["aus", "an"],
+      "min_abstand_s": 60,
+      "telegram": {"enabled": false, "token": "", "chat_id": "", "steuerung": false},
+      "webhook": {"enabled": false, "url": "", "secret": ""}
+    },
     "bot": {
       "_comment": "Autonomer KI-Funker: hoert mit und antwortet selbststaendig per Stimme. Zum Aktivieren enabled=true. provider = Sprachmodell: anthropic (Claude, empfohlen), mistral, gemini, ollama_cloud oder ollama (eigener Server, ollama_url). kette = frei sortierbare Modell-Reihenfolge [{anbieter (ollama, gemini, anthropic, mistral, ollama_cloud, grok, openrouter, openai), modell, nach_s}], einstellbar im Admin unter KI-Dienste > Antwort-Kette (ersetzt provider und die Ausweich-Felder, sobald gespeichert). hintergrund_ausweich(+_modell) = Ersatz fuer Rueckblick, Nachgang und Plaene, wenn die GPU-Box ausfaellt (gemini, mistral, ollama_cloud, grok, openrouter, openai). ausweich_provider/ausweich2_provider = alter Aufbau: Ersatz bei Ausfall oder wenn die Antwort laenger als ausweich_nach_s Sekunden dauert. only_when_addressed=true: antwortet nur, wenn sein Name faellt. speaker = Sprecher-ID des TTS-Servers. Alle Werte aenderbar im Admin unter Robert > KI-Funker; Schluessel nie ins Git.",
       "enabled": false,

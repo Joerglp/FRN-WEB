@@ -3847,6 +3847,278 @@ class TXServer:
             return "on"
         return None
 
+    # ── Benachrichtigung beim Ein-/Ausschalten eines KI-Funkers ─────────
+    # voice.benachrichtigung = {enabled, bei: ["aus","an"], min_abstand_s: 60,
+    #   telegram: {enabled, token, chat_id}, webhook: {enabled, url, secret}}
+    # Ohne Home Assistant per Telegram, mit HA/ntfy/Discord ... per Webhook.
+
+    def _bot_melden(self, ereignis: str, bot_name: str, raum: str = "", quelle: str = ""):
+        """ereignis "aus"|"an". Nicht blockierend, Fehler nur im Log."""
+        try:
+            c = (self.cfg.get("voice") or {}).get("benachrichtigung") or {}
+            if not c.get("enabled"):
+                return
+            if ereignis not in (c.get("bei") or ["aus", "an"]):
+                return
+            loop = asyncio.get_running_loop()
+        except Exception:
+            return
+        letzte = self.__dict__.setdefault("_benach_letzte", {})
+        schluessel = (bot_name, raum, ereignis)
+        jetzt = time.time()
+        try:
+            abstand = float(c.get("min_abstand_s", 60) or 0)
+        except (TypeError, ValueError):
+            abstand = 60.0
+        if jetzt - letzte.get(schluessel, 0.0) < abstand:
+            return                      # nicht bei jedem Hin und Her melden
+        letzte[schluessel] = jetzt
+        tasks = self.__dict__.setdefault("_benach_tasks", set())
+        t = loop.create_task(self._benachrichtigen(c, ereignis, bot_name, raum, quelle))
+        tasks.add(t)
+        t.add_done_callback(tasks.discard)
+
+    async def _benachrichtigen(self, c: dict, ereignis: str, bot_name: str,
+                               raum: str, quelle: str):
+        aus = (ereignis == "aus")
+        wann = datetime.now().strftime("%d.%m. %H:%M")
+        text = (f"{'🔇' if aus else '🔊'} {bot_name} wurde "
+                f"{'ausgeschaltet' if aus else 'eingeschaltet'}"
+                + (f" (Raum {raum})" if raum else "")
+                + (f", {quelle}" if quelle else "") + f" – {wann}")
+        daten = {"event": "bot_off" if aus else "bot_on", "bot": bot_name,
+                 "room": raum, "source": quelle, "text": text,
+                 "time": datetime.now().isoformat(timespec="seconds")}
+        timeout = aiohttp.ClientTimeout(total=10)
+
+        async def _telegram(sess):
+            tg = c.get("telegram") or {}
+            if not tg.get("enabled") or not tg.get("token") or not tg.get("chat_id"):
+                return
+            basis = (tg.get("api_url") or "https://api.telegram.org").rstrip("/")
+            try:
+                async with sess.post(f"{basis}/bot{tg['token']}/sendMessage",
+                                     json={"chat_id": tg["chat_id"], "text": text}) as r:
+                    if r.status != 200:
+                        log.warning("Benachrichtigung Telegram: HTTP %s", r.status)
+                    else:
+                        log.info("Benachrichtigung Telegram gesendet: %s", text)
+            except Exception as e:
+                log.warning("Benachrichtigung Telegram fehlgeschlagen: %s", type(e).__name__)
+
+        async def _webhook(sess):
+            wh = c.get("webhook") or {}
+            if not wh.get("enabled") or not str(wh.get("url") or "").startswith(("http://", "https://")):
+                return
+            kopf = {"X-FRN-Token": str(wh["secret"])} if wh.get("secret") else {}
+            try:
+                async with sess.post(wh["url"], json=daten, headers=kopf) as r:
+                    if r.status >= 300:
+                        log.warning("Benachrichtigung Webhook: HTTP %s", r.status)
+                    else:
+                        log.info("Benachrichtigung Webhook gesendet: %s", daten["event"])
+            except Exception as e:
+                log.warning("Benachrichtigung Webhook fehlgeschlagen: %s", type(e).__name__)
+
+        async with aiohttp.ClientSession(timeout=timeout) as sess:
+            await asyncio.gather(_telegram(sess), _webhook(sess))
+
+    # ── Steuerung der KI-Funker per Telegram ────────────────────────────
+    # voice.benachrichtigung.telegram.steuerung = true: der Server fragt per
+    # Long-Polling (getUpdates) nach Nachrichten und reagiert NUR auf den
+    # eingetragenen chat_id. Befehle: /robert an|aus [Raum], /susi ..., /status, /hilfe.
+    # Ein Bot-Token darf nur von EINEM Programm abgefragt werden.
+
+    def _tg_konfig(self) -> dict | None:
+        c = (self.cfg.get("voice") or {}).get("benachrichtigung") or {}
+        t = c.get("telegram") or {}
+        if c.get("enabled") and t.get("enabled") and t.get("steuerung") \
+                and t.get("token") and t.get("chat_id"):
+            return t
+        return None
+
+    async def _tg_senden(self, sess, t: dict, text: str):
+        basis = (t.get("api_url") or "https://api.telegram.org").rstrip("/")
+        try:
+            async with sess.post(f"{basis}/bot{t['token']}/sendMessage",
+                                 json={"chat_id": t["chat_id"], "text": text}) as r:
+                if r.status != 200:
+                    log.warning("Telegram-Antwort: HTTP %s", r.status)
+        except Exception as e:
+            log.warning("Telegram-Antwort fehlgeschlagen: %s", type(e).__name__)
+
+    async def _telegram_loop(self):
+        await asyncio.sleep(15)
+        offset = None
+        erstes = True
+        pause = 5
+        while True:
+            try:
+                t = self._tg_konfig()
+                if not t:
+                    erstes, offset = True, None
+                    await asyncio.sleep(30)
+                    continue
+                basis = (t.get("api_url") or "https://api.telegram.org").rstrip("/")
+                params = {"timeout": 25, "allowed_updates": '["message"]'}
+                if erstes:
+                    params.update({"offset": -1, "timeout": 0})   # Altbestand verwerfen
+                elif offset is not None:
+                    params["offset"] = offset
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as sess:
+                    async with sess.get(f"{basis}/bot{t['token']}/getUpdates", params=params) as r:
+                        if r.status == 409:
+                            log.warning("Telegram-Steuerung: Bot wird von einem anderen "
+                                        "Programm abgefragt (409) -- eigenen Bot verwenden")
+                            await asyncio.sleep(60)
+                            continue
+                        if r.status != 200:
+                            log.warning("Telegram-Steuerung: getUpdates HTTP %s", r.status)
+                            await asyncio.sleep(min(pause, 120)); pause = min(pause * 2, 120)
+                            continue
+                        daten = await r.json()
+                    pause = 5
+                    for u in daten.get("result") or []:
+                        offset = int(u["update_id"]) + 1
+                        if erstes:
+                            continue
+                        try:
+                            await self._tg_update(sess, t, u)
+                        except Exception as e:
+                            log.warning("Telegram-Steuerung: Befehl fehlgeschlagen: %s", e)
+                            await self._tg_senden(sess, t, "⚠️ Das hat nicht geklappt, Details im Log.")
+                    if erstes:
+                        erstes = False
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("Telegram-Steuerung: %s", type(e).__name__)
+                await asyncio.sleep(min(pause, 120)); pause = min(pause * 2, 120)
+
+    def _tg_bots(self) -> list[tuple[str, str]]:
+        """[(bid, name)] aller KI-Funker."""
+        out = []
+        for bid in self._bot_ids():
+            tok = self._bot_im(bid)
+            try:
+                out.append((bid, str(self._bot_cfg().get("name") or "Robert")))
+            finally:
+                _BOT_KONTEXT.reset(tok)
+        return out
+
+    def _tg_status(self) -> str:
+        zl = []
+        raeume = [r.name for r in self.rooms.values()]
+        for bid, name in self._tg_bots():
+            tok = self._bot_im(bid)
+            try:
+                glob = bool(self._bot_cfg().get("enabled"))
+                aus = [rn for rn in raeume if not self._bot_cfg(rn).get("enabled")]
+            finally:
+                _BOT_KONTEXT.reset(tok)
+            if not glob:
+                zl.append(f"🔇 {name}: aus")
+            elif aus:
+                zl.append(f"🔊 {name}: ein, aber aus in: " + ", ".join(aus))
+            else:
+                zl.append(f"🔊 {name}: ein")
+        return "\n".join(zl)
+
+    def _tg_schalten(self, bid: str, an: bool, raum: str = "") -> str:
+        def _setzen(voice: dict) -> None:
+            z = voice.setdefault("bot", {}) if not bid else next(
+                (b for b in voice.get("bots_weitere") or []
+                 if isinstance(b, dict) and b.get("id") == bid), None)
+            if z is None:
+                return
+            if raum:
+                raeume = z.setdefault("raeume", {})
+                r = raeume.setdefault(raum, {})
+                if an:
+                    r.pop("enabled", None)
+                else:
+                    r["enabled"] = False
+                if not r:
+                    raeume.pop(raum, None)
+                if not raeume:
+                    z.pop("raeume", None)
+            else:
+                z["enabled"] = bool(an)
+                if an:                       # "an" gilt dann ueberall
+                    for rn, r in list((z.get("raeume") or {}).items()):
+                        if isinstance(r, dict):
+                            r.pop("enabled", None)
+                            if not r:
+                                z["raeume"].pop(rn, None)
+                    if not z.get("raeume"):
+                        z.pop("raeume", None)
+        _setzen(self.cfg.setdefault("voice", {}))
+        return self._voice_auf_platte(_setzen)
+
+    async def _tg_update(self, sess, t: dict, u: dict):
+        msg = u.get("message") or {}
+        chat = str((msg.get("chat") or {}).get("id", ""))
+        if chat != str(t.get("chat_id")):
+            log.warning("Telegram-Steuerung: Nachricht aus fremdem Chat ignoriert")
+            return
+        if time.time() - float(msg.get("date") or 0) > 180:
+            return                               # alte Nachricht nicht mehr ausfuehren
+        text = (msg.get("text") or "").strip()
+        if not text.startswith("/"):
+            return
+        teile = text.split()
+        befehl = teile[0][1:].split("@")[0].lower()
+        args = teile[1:]
+        bots = {n.lower(): (bid, n) for bid, n in self._tg_bots()}
+        antwort = None
+        if befehl in ("start", "hilfe", "help"):
+            antwort = (f"Befehle:\n/status – wer läuft\n"
+                       + "\n".join(f"/{n.lower()} an|aus [Raum]" for _, n in bots.values())
+                       + "\n\nOhne Raum gilt es überall. Beispiel: /"
+                       + next(iter(bots), "robert") + " aus")
+        elif befehl == "status":
+            antwort = self._tg_status()
+        elif befehl in bots:
+            bid, name = bots[befehl]
+            if not args or args[0].lower() not in ("an", "aus", "ein"):
+                antwort = f"Bitte so: /{befehl} an  oder  /{befehl} aus  (optional mit Raum)"
+            else:
+                an = args[0].lower() in ("an", "ein")
+                raum = ""
+                if len(args) > 1:
+                    gesucht = " ".join(args[1:]).lower()
+                    namen = [r.name for r in self.rooms.values()]
+                    treffer = [n for n in namen if n.lower() == gesucht] or \
+                              [n for n in namen if gesucht in n.lower()]
+                    if len(treffer) != 1:
+                        antwort = ("Raum nicht eindeutig. Möglich: " + ", ".join(namen))
+                    else:
+                        raum = treffer[0]
+                if antwort is None:
+                    fehler = self._tg_schalten(bid, an, raum)
+                    if fehler:
+                        antwort = f"⚠️ Nicht gespeichert: {fehler}"
+                    else:
+                        log.info("KI-Funker %s per Telegram %s%s", name,
+                                 "eingeschaltet" if an else "ausgeschaltet",
+                                 f" (Raum {raum})" if raum else "")
+                        antwort = (f"{'🔊' if an else '🔇'} {name} ist "
+                                   f"{'ein' if an else 'aus'}"
+                                   + (f" (Raum {raum})" if raum else " (überall)"))
+                        if an and raum:
+                            tok = self._bot_im(bid)
+                            try:
+                                wirkt = bool(self._bot_cfg(raum).get("enabled"))
+                            finally:
+                                _BOT_KONTEXT.reset(tok)
+                            if not wirkt:
+                                antwort += (f"\n⚠️ {name} ist aber insgesamt aus – "
+                                            f"/{befehl} an schaltet überall ein.")
+        else:
+            antwort = "Unbekannter Befehl. /hilfe zeigt die Möglichkeiten."
+        if antwort:
+            await self._tg_senden(sess, t, antwort)
+
     def _bot_set_enabled(self, value: bool):
         """Bot ein-/ausschalten und in config.json persistieren (überlebt
         Neustart). Mit Raum (_BOT_RAUM, Funkbefehl) nur in diesem Raum
@@ -3893,6 +4165,8 @@ class TXServer:
         self._bot_set_enabled(turn_on)
         log.info("[%s] KI-Funker per Funk %s (nur dieser Raum)", room_name,
                  "geweckt" if turn_on else "stummgeschaltet")
+        self._bot_melden("an" if turn_on else "aus", bot.get("name") or "Robert",
+                         room_name, "per Funkbefehl")
         ctl = bot.get("control") or {}
         if ctl.get("confirm", True):
             txt = (ctl.get("reply_on") if turn_on else ctl.get("reply_off")) or ""
@@ -9732,7 +10006,11 @@ class TXServer:
                 return [s.strip() for s in v if isinstance(s, str) and s.strip()]
 
             if "enabled" in body:
+                _vorher = bot.get("enabled", True)
                 bot["enabled"] = bool(body["enabled"])
+                if bool(_vorher) != bot["enabled"]:
+                    self._bot_melden("an" if bot["enabled"] else "aus",
+                                     bot.get("name") or "Robert", "", "über die Admin-Seite")
             if "only_when_addressed" in body:
                 bot["only_when_addressed"] = bool(body["only_when_addressed"])
             for key in ("name", "persona", "ollama_url", "ollama_model",
@@ -10133,6 +10411,10 @@ class TXServer:
             sprecher = str(body.get("xtts_speaker") or "").strip()
             if sprecher and not re.fullmatch(r"[\wäöüßñçı\-]{2,60}", sprecher):
                 return web.json_response({"error": "Stimme: ungültiger Name"}, status=400)
+            _vorher = b.get("enabled", True)
+            if bool(_vorher) != bool(body.get("enabled")):
+                self._bot_melden("an" if body.get("enabled") else "aus", name, "",
+                                 "über die Admin-Seite")
             b.update({"enabled": bool(body.get("enabled")), "name": name, "trigger": trigger,
                       "xtts_speaker": sprecher,
                       "persona": str(body.get("persona") or "").strip()[:2000]})
@@ -10208,9 +10490,13 @@ class TXServer:
                         neu[k] = v.strip()[:2000 if k == "persona" else 40]
                     else:
                         return web.json_response({"error": f"{k} gibt es je Raum nicht"}, status=400)
+                _melde = None
                 if neu.get("enabled") is True:
                     weg.append("enabled")     # an = globaler Schalter gilt
                     neu.pop("enabled")
+                    _melde = "an"
+                elif neu.get("enabled") is False:
+                    _melde = "aus"
 
                 def _raum(v: dict) -> None:
                     z = v.setdefault("bot", {}) if not bid else next(
@@ -10229,6 +10515,11 @@ class TXServer:
                 fehler = self._voice_auf_platte(_raum)
                 log.info("KI-Funker Raum %s%s: gesetzt %s, Grundwert %s", raum,
                          f" ({bid})" if bid else "", sorted(neu), sorted(weg))
+                if _melde and not fehler:
+                    _bn = (next((b.get("name") for b in voice.get("bots_weitere") or []
+                                 if isinstance(b, dict) and b.get("id") == bid), None)
+                           if bid else (voice.get("bot") or {}).get("name")) or "Robert"
+                    self._bot_melden(_melde, _bn, raum, "über die Admin-Seite")
             if fehler:
                 return web.json_response({"error": f"Speichern fehlgeschlagen: {fehler}"},
                                          status=500)
@@ -16082,6 +16373,7 @@ class TXServer:
         self._rueckblick_task = asyncio.create_task(self._rueckblick_loop())
         self._spiel_task = asyncio.create_task(self._spiel_loop())
         self._panel_warm_task = asyncio.create_task(self._panel_warm_loop())
+        self._telegram_task = asyncio.create_task(self._telegram_loop())
 
     def build_app(self) -> web.Application:
         app = web.Application(middlewares=[self.cors_middleware])
