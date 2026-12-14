@@ -7817,7 +7817,9 @@ class TXServer:
                 spaet.append("Bekannte Infos zu Personen im aktuellen Gespräch "
                            "(nutze sie nur, wenn's natürlich passt, erzähl nicht "
                            "unaufgefordert alles auf einmal runter, und erwähne "
-                           "nicht, dass du dir das notiert hast):\n" + notes_txt)
+                           "nicht, dass du dir das notiert hast. Anlässe wie "
+                           "Geburtstag oder Urlaub sprichst du nur einmal an: "
+                           "steht es schon in deinem Verlauf, lass es):\n" + notes_txt)
         if recent and recent[-1][1] != own_tag:
             rb = self._rueckblick_hinweis(bot, recent[-1][2], jetzt_ts)
             if rb:
