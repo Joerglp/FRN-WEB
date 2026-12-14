@@ -4103,6 +4103,7 @@ class TXServer:
         a = re.sub(r"(?<=[,.!?]\s)(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*|^(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*", "", a, flags=re.I)
         a = re.sub(r"[,]?\s*\b(?:du\s+)?(?:alter\s+)?Funker(?=\s*[.!?,])", "", a, flags=re.I)
         a = re.sub(r"\b(?:und|sag mal|na|ach)\s*,\s*", lambda m: "" if m.group(0).lower().startswith("und") else m.group(0), a, flags=re.I)
+        a = self._sagmal_weg(a)
         a = re.sub(r"\s{2,}", " ", a).strip()
         if a != a0 and a:
             a = re.sub(r"([.!?]\s)([a-zäöü])", lambda m: m.group(1) + m.group(2).upper(), a)
@@ -5369,6 +5370,7 @@ class TXServer:
             answer = re.sub(r"(?<=[,.!?]\s)(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*|^(?:(?:und|sag mal|hey|na|ach)\s+)?(?:du\s+)?(?:alter\s+)?Funker\b[,!]?\s*", "", answer, flags=re.I)
             answer = re.sub(r"[,]?\s*\b(?:du\s+)?(?:alter\s+)?Funker(?=\s*[.!?,])", "", answer, flags=re.I)
             answer = re.sub(r"\b(?:und|sag mal|na|ach)\s*,\s*", lambda m: "" if m.group(0).lower().startswith("und") else m.group(0), answer, flags=re.I)
+            answer = self._sagmal_weg(answer)
             answer = re.sub(r"\s{2,}", " ", answer).strip()
             if answer != _a0:
                 answer = re.sub(r"([.!?]\s)([a-zäöü])", lambda m: m.group(1) + m.group(2).upper(), answer)
@@ -5861,6 +5863,98 @@ class TXServer:
             return text
         return text[:n].rsplit(" ", 1)[0].rstrip(",;:-") + " ..."
 
+    _TP_RAUSCH_RE = re.compile(
+        r"einlogg|passwort|cookie|javascript|abo\b|abonn|anmeld|registrier|newsletter|"
+        r"datenschutz|werbung|alle rechte", re.I)
+
+    @staticmethod
+    async def _tp_url_ok(url: str) -> bool:
+        """Nur https, kein Host aus dem eigenen Netz (Adressen kommen aus
+        Suchtreffern, nicht von uns)."""
+        import ipaddress, socket
+        from urllib.parse import urlsplit
+        try:
+            u = urlsplit(url)
+            if u.scheme != "https" or not u.hostname:
+                return False
+            host = u.hostname.lower()
+            if host == "localhost" or host.endswith((".local", ".internal", ".lan")):
+                return False
+            loop = asyncio.get_running_loop()
+            infos = await loop.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            for inf in infos:
+                ip = ipaddress.ip_address(inf[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                    return False
+            return bool(infos)
+        except Exception:
+            return False
+
+    async def _tp_artikel_text(self, sess, url: str, n: int = 300) -> str:
+        """Anriss eines Artikels: Meta-Beschreibung, sonst die ersten lesbaren
+        Absaetze (Rauschen wie Login-Hinweise raus). "" wenn nichts Brauchbares
+        (z.B. JavaScript-Seiten wie msn.com)."""
+        import html as _html
+        from urllib.parse import urljoin
+        try:
+            for _ in range(4):                     # Weiterleitungen selbst pruefen
+                if not await self._tp_url_ok(url):
+                    return ""
+                async with sess.get(url, allow_redirects=False,
+                                    headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+                                             "Accept-Language": "de"}) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        url = urljoin(url, resp.headers.get("Location", ""))
+                        continue
+                    if resp.status != 200:
+                        return ""
+                    h = (await resp.content.read(400_000)).decode(resp.get_encoding() or "utf-8", "ignore")
+                    break
+            else:
+                return ""
+        except Exception:
+            return ""
+        teile = []
+        for pat in (r'<meta[^>]+(?:property|name)=["\'](?:og:description|description)["\'][^>]+content=["\']([^"\']+)',
+                    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:description|description)["\']'):
+            m = re.search(pat, h, re.I)
+            if m:
+                t = re.sub(r"\s+", " ", _html.unescape(m.group(1))).strip()
+                if len(t) > 60 and not self._TP_RAUSCH_RE.search(t):
+                    teile.append(t)
+                    break
+        if not teile or len(teile[0]) < 150:
+            for pm in re.findall(r"<p[^>]*>(.*?)</p>", h, re.S | re.I):
+                t = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", pm))).strip()
+                if len(t) > 80 and not self._TP_RAUSCH_RE.search(t) and t not in teile:
+                    teile.append(t)
+                    if sum(len(x) for x in teile) >= n:
+                        break
+        return self._kuerzen(" ".join(teile), n) if teile else ""
+
+    async def _tp_thema_schnipsel(self, sess, url: str, titel: str, n: int = 300) -> str:
+        """Ersatz, wenn die Seite keinen Text hergibt: Schnipsel anderer
+        Zeitungen zur selben Meldung (Suche nach der Ueberschrift)."""
+        try:
+            async with sess.get(url, params={"q": titel[:90], "format": "json",
+                                             "categories": "news", "language": "de"}) as resp:
+                if resp.status != 200:
+                    return ""
+                res = (await resp.json()).get("results") or []
+        except Exception:
+            return ""
+        w0 = set(re.findall(r"\w{5,}", titel.lower()))
+        out = []
+        for r in res[:8]:
+            t = re.sub(r"\s+", " ", r.get("content") or "").strip(" .…")
+            w = set(re.findall(r"\w{5,}", ((r.get("title") or "") + " " + t).lower()))
+            if len(t) > 50 and len(w & w0) >= max(2, len(w0) // 3) \
+                    and not any(t[:40] in o for o in out) and not self._TP_RAUSCH_RE.search(t):
+                out.append(t)
+            if sum(len(x) for x in out) >= n:
+                break
+        return self._kuerzen(" ".join(out), n) if out else ""
+
     async def _tp_lippstadt(self, bot: dict) -> str:
         """Drei frische Meldungen aus der Region (SearXNG-News). Nur Treffer,
         die einen Ort der Gegend nennen; Titel mit altem Datum fliegen raus
@@ -5868,7 +5962,7 @@ class TXServer:
         ws  = bot.get("websearch") or {}
         url = (ws.get("searxng_url") or "http://127.0.0.1:8075/search").strip()
         heute = datetime.now()
-        gesehen, zeilen = [], []
+        gesehen, zeilen, kand = [], [], []
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as sess:
                 for q in ("Lippstadt", "Lippstadt Polizei"):
@@ -5899,11 +5993,23 @@ class TXServer:
                         if any(len(w & g) >= max(2, len(w) // 2) for g in gesehen):
                             continue        # dieselbe Meldung von anderer Zeitung
                         gesehen.append(w)
-                        zeilen.append(f"- {titel[:110]}" + (f": {self._kuerzen(text, 80)}" if text and len(titel) < 50 else ""))
-                        if len(zeilen) >= 3:
+                        kand.append((titel, text, r.get("url") or ""))
+                        if len(kand) >= 6:
                             break
-                    if len(zeilen) >= 3:
+                    if len(kand) >= 6:
                         break
+                # Je Meldung den Anriss holen (Seite, sonst Schnipsel anderer
+                # Zeitungen); Meldungen mit Text zuerst, 3 Stueck.
+                async def _mehr(k):
+                    titel, text, u = k
+                    mehr = await self._tp_artikel_text(sess, u) if u else ""
+                    if len(mehr) < 120:
+                        mehr = await self._tp_thema_schnipsel(sess, url, titel) or mehr
+                    return titel, (mehr if len(mehr) >= len(text) else text), len(mehr)
+                fertig = await asyncio.gather(*[_mehr(k) for k in kand])
+                fertig = sorted(fertig, key=lambda x: -min(x[2], 120))[:3]
+                for titel, mehr, _n in fertig:
+                    zeilen.append(f"- {titel[:110]}" + (f": {mehr}" if mehr else ""))
         except Exception as e:
             log.warning("Tagesprogramm: Lippstadt-Nachrichten nicht erreichbar: %s", e)
             return ""
@@ -6160,6 +6266,30 @@ class TXServer:
                 log.exception("Tagesprogramm-Schleife")
             await asyncio.sleep(900)
 
+    _SAGMAL_RE = re.compile(r"(?:(?<=[.!?]\s)|^)sag mal[,!]?\s+(\w)", re.I)
+
+    @classmethod
+    def _sagmal_weg(cls, text: str) -> str:
+        """Entfernt die Ueberleitung "Sag mal," am Satzanfang (14 % der Sprueche
+        von Robert, 21 % von Susi, 14.12.). Mitten im Satz bleibt es stehen."""
+        return cls._SAGMAL_RE.sub(lambda m: m.group(1).upper(), text or "")
+
+    @staticmethod
+    def _fussball_kurz(block: str) -> str:
+        """Fussball-Block fuer kleine Modelle (gemma4): Kopfzeile, Tabelle,
+        Bundesliga-Termine und die ersten 6 Ergebnisse."""
+        zl = (block or "").splitlines()
+        if not zl:
+            return ""
+        out, erg = [zl[0]], []
+        for l in zl[1:]:
+            if l.startswith("  "):
+                if len(erg) < 6:
+                    erg.append(l)
+            elif re.search(r"Tabellenspitze|Bundesliga, naechstes|letzte Ergebnisse", l):
+                out.append(l)
+        return "\n".join(out + erg) if len(out) > 1 else ""
+
     def _tagesprogramm_text(self, bot: dict) -> str:
         """Komplettes Tagesprogramm fuer den festen Prompt-Teil ("" wenn aus
         oder leer). Bleibt den ganzen Tag gleich und wird so vom Prompt-Cache
@@ -6177,11 +6307,18 @@ class TXServer:
             stand = f" (Stand {self._WOCHENTAGE[d.weekday()]}, {d:%d.%m.%Y}, {uhr} Uhr)"
         except ValueError:
             stand = ""
-        # Fussball nur fuer Cloud-Modelle (grosser Kontext); die GPU-Box (gemma4)
-        # bleibt knapp. Frueher nur bei Claude -- mit Gemini als erster Stufe
+        # Fussball voll nur fuer Cloud-Modelle (grosser Kontext); die GPU-Box (gemma4)
+        # bekommt eine Kurzfassung (_fussball_kurz). Frueher nur bei Claude -- mit Gemini als erster Stufe
         # fehlten dadurch die Spiele des Tages (09.12.: Champions League unbekannt)
         claude = (bot.get("provider") or "ollama").strip().lower() != "ollama"
-        teile = [v for k, v in themen.items() if k != "fussball" or claude]
+        teile = []
+        for k, v in themen.items():
+            if k == "fussball" and not claude:
+                # GPU-Box (gemma4): Kurzfassung statt gar nichts -- Tabelle,
+                # Bundesliga-Termine, die letzten 6 Ergebnisse
+                v = self._fussball_kurz(v)
+            if v:
+                teile.append(v)
         if not teile:
             return ""
         return f"Tagesprogramm{stand}:\n" + "\n\n".join(teile)
