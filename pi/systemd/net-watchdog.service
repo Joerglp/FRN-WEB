@@ -1,0 +1,11 @@
+[Unit]
+Description=PiCQ Netz-Ueberwachung (WLAN-Treiber/NetworkManager neu bei Ausfall)
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/net-watchdog.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

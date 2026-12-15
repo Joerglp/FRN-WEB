@@ -1,0 +1,16 @@
+[Unit]
+Description=FRN-Repeater Admin (Status/Config-Webseite)
+After=network-online.target frn-gw1.service frn-gw2.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/frn-admin
+ExecStart=/usr/bin/python3 /opt/frn-admin/admin_server.py
+Restart=always
+RestartSec=5
+User=joerg
+Group=joerg
+
+[Install]
+WantedBy=multi-user.target

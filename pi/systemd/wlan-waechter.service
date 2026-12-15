@@ -1,0 +1,7 @@
+[Unit]
+Description=WLAN-Waechter (Netz pruefen, ggf. WLAN neu / Neustart)
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wlan-waechter.sh

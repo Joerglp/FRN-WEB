@@ -1,0 +1,22 @@
+[Unit]
+Description=FRN Gateway 2 - Eickelborn-Freenet (kein PTT-GPIO, VOX)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/frn-gw2
+ExecStartPre=/bin/sleep 10
+ExecStartPre=/bin/rm -f /opt/frn-gw2/frn-gw2.pid
+ExecStart=/opt/frn-gw2/FRNClientConsole debug
+Restart=always
+RestartSec=5
+User=joerg
+Group=joerg
+SupplementaryGroups=gpio audio dialout
+
+# Wie bei Gateway 1: neue libgpiod-v3 verstecken, Client nutzt libgpiod.so.2.
+BindPaths=/dev/null:/lib/arm-linux-gnueabihf/libgpiod.so.3
+
+[Install]
+WantedBy=multi-user.target

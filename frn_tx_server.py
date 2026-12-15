@@ -3953,14 +3953,16 @@ class TXServer:
         t.add_done_callback(tasks.discard)
 
     async def _benachrichtigen(self, c: dict, ereignis: str, bot_name: str,
-                               raum: str, quelle: str):
+                               raum: str, quelle: str, text_fest: str = ""):
         aus = (ereignis == "aus")
         wann = datetime.now().strftime("%d.%m. %H:%M")
         text = (f"{'🔇' if aus else '🔊'} {bot_name} wurde "
                 f"{'ausgeschaltet' if aus else 'eingeschaltet'}"
                 + (f" (Raum {raum})" if raum else "")
                 + (f", {quelle}" if quelle else "") + f" – {wann}")
-        daten = {"event": "bot_off" if aus else "bot_on", "bot": bot_name,
+        if text_fest:
+            text = f"{text_fest} – {wann}"
+        daten = {"event": {"aus": "bot_off", "an": "bot_on"}.get(ereignis, ereignis), "bot": bot_name,
                  "room": raum, "source": quelle, "text": text,
                  "time": datetime.now().isoformat(timespec="seconds")}
         timeout = aiohttp.ClientTimeout(total=10)
@@ -4002,6 +4004,95 @@ class TXServer:
     # Long-Polling (getUpdates) nach Nachrichten und reagiert NUR auf den
     # eingetragenen chat_id. Befehle: /robert an|aus [Raum], /susi ..., /status, /hilfe.
     # Ein Bot-Token darf nur von EINEM Programm abgefragt werden.
+
+    # ── Stoerungsmeldungen (15.12.) ─────────────────────────────────────
+    # Gleicher Weg wie Ein/Aus (voice.benachrichtigung, "bei" enthaelt "stoerung";
+    # fehlt "bei", gilt es als eingeschaltet). Gemeldet wird beim Ausfall nach
+    # mehreren Fehlversuchen in Folge und noch einmal, wenn der Dienst zurueck ist.
+    def _stoerung_melden(self, ereignis: str, text: str, name: str = "System") -> None:
+        try:
+            c = (self.cfg.get("voice") or {}).get("benachrichtigung") or {}
+            if not c.get("enabled") or ereignis not in (c.get("bei") or ["aus", "an", "stoerung", "behoben"]):
+                return
+            loop = asyncio.get_running_loop()
+            tasks = self.__dict__.setdefault("_benach_tasks", set())
+            t = loop.create_task(self._benachrichtigen(c, ereignis, name, "", "", text_fest=text))
+            tasks.add(t)
+            t.add_done_callback(tasks.discard)
+        except Exception as e:
+            log.warning("Stoerungsmeldung nicht gesendet: %s", e)
+
+    def _stoerung_pruefen(self, key: str, ok: bool, text_aus: str, text_ein: str,
+                          schwelle: int = 3) -> None:
+        st = self.__dict__.setdefault("_stoerungen", {}).setdefault(
+            key, {"fehl": 0, "down": False, "seit": 0.0})
+        if ok:
+            st["fehl"] = 0
+            if st["down"]:
+                st["down"] = False
+                dauer = max(1, round((time.time() - st["seit"]) / 60))
+                log.info("Störung behoben: %s (nach %d min)", key, dauer)
+                self._stoerung_melden("behoben", f"{text_ein} (Ausfall ca. {dauer} min)")
+            return
+        st["fehl"] += 1
+        if st["fehl"] >= schwelle and not st["down"]:
+            st["down"] = True
+            st["seit"] = time.time()
+            log.warning("Störung: %s", text_aus)
+            self._stoerung_melden("stoerung", text_aus)
+
+    async def _stoerung_loop(self):
+        """Jede Minute: GPU-Box-Dienste erreichbar? Repeater (Gateways) noch im Raum?"""
+        from urllib.parse import urlparse
+        gw_gesehen: dict = {}       # (raum, name) -> letzte Sichtung
+        await asyncio.sleep(90)     # nach dem Start erst Verbindungen aufbauen lassen
+        while True:
+            try:
+                cfg = self.cfg
+                bot = (cfg.get("voice") or {}).get("bot") or {}
+                ziele = []
+                if bot.get("ollama_url") or bot.get("ollama_model"):
+                    ziele.append(("llm", "GPU-Box Sprachmodell", (bot.get("ollama_url") or "").rstrip("/") + "/api/tags"))
+                w = (cfg.get("whisper") or {}).get("remote_url")
+                if w:
+                    ziele.append(("whisper", "Spracherkennung (Whisper)", w.rsplit("/", 1)[0] + "/health"))
+                v = (cfg.get("voice") or {}).get("xtts_url") or (cfg.get("voice") or {}).get("remote_url")
+                if v:
+                    ziele.append(("xtts", "Sprachausgabe (XTTS)", v.rsplit("/", 1)[0] + "/health"))
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as sess:
+                    for key, name, url in ziele:
+                        if not url.startswith("http"):
+                            continue
+                        try:
+                            async with sess.get(url) as r:
+                                ok = r.status < 500       # irgendeine Antwort = der Dienst lebt
+                        except Exception:
+                            ok = False
+                        self._stoerung_pruefen("gpu:" + key, ok,
+                                               f"⚠️ {name} antwortet nicht ({urlparse(url).netloc})",
+                                               f"✅ {name} ist wieder erreichbar", schwelle=3)
+                # Repeater: ein Gateway, das in den letzten 24 h im Raum war, fehlt seit 5 min
+                jetzt = time.time()
+                for mount, room in list(self.rooms.items()):
+                    if not getattr(room, "_connected", False) or not room._clients:
+                        continue           # eigene Verbindung weg: nichts ueber andere sagen
+                    da = {str(c.get("ON", "")) for c in room._clients if str(c.get("CL", "2")) == "1"}
+                    for n in da:
+                        gw_gesehen[(mount, n)] = jetzt
+                    for (m, n), t in list(gw_gesehen.items()):
+                        if m != mount:
+                            continue
+                        if jetzt - t > 86400:
+                            del gw_gesehen[(m, n)]
+                            continue
+                        self._stoerung_pruefen(f"gw:{m}:{n}", n in da or jetzt - t < 300,
+                                               f"⚠️ Repeater {n} (Raum {room.name}) ist seit über 5 min getrennt",
+                                               f"✅ Repeater {n} (Raum {room.name}) ist wieder verbunden", schwelle=1)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("Störungs-Überwachung: %s", e)
+            await asyncio.sleep(60)
 
     def _tg_konfig(self) -> dict | None:
         c = (self.cfg.get("voice") or {}).get("benachrichtigung") or {}
@@ -4638,6 +4729,16 @@ class TXServer:
         triggers = [t.lower() for t in bot.get("trigger", []) if t.strip()]
         triggers.append(name.lower())
         ruf          = self._namensruf(low, list(dict.fromkeys(triggers)))
+        # Weicher Rueckstau (15.12.): Die Transkription hing am 15.12. 07:35 bis zu 18 s
+        # hinterher. Ein Spruch dieses Alters (ab ts) ohne Namen ist als Anschluss
+        # oder Zwischenwurf schon vorbei; nur wer beim Namen gerufen wird, bekommt
+        # noch eine Antwort. 0 schaltet es ab, Grenze fest: rueckstau_weich_s (40 s).
+        weich = float(bot.get("rueckstau_weich_s", 40))
+        if weich > 0 and age > weich and not ruf:
+            self.debug_trace_step(room_name, ts, "Bot-Trigger", "skip",
+                                  detail=f"Rueckstau ({age:.0f}s alt, Grenze {weich:.0f}s) -- ohne Namen keine Antwort",
+                                  final=True)
+            return
         if self._hotword_liste(low):
             self.debug_trace_step(room_name, ts, "Bot-Trigger", "skip",
                                   detail="nur Namen/Hotwords aufgezählt (oft Whisper-Erfindung) -- keine Antwort",
@@ -7112,8 +7213,47 @@ class TXServer:
             blk = blk.setdefault("gruppen", {}).setdefault(gruppe, {})
         return blk.setdefault("notebook", [])
 
+    # Befristete Notizen (15.12.): "Goldene Hochzeit am Donnerstag" stand am Freitag
+    # noch im Prompt. Eine Notiz mit "bis" faellt danach heraus; ohne "bis" gilt eine
+    # mit Wochentag/morgen/heute nur 8 Tage ab Notierung. Die Notiz bleibt im Notizbuch
+    # (Admin), geht nur nicht mehr in den Prompt.
+    _NOTIZ_ZEIT_RE = re.compile(r"\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|"
+                                r"sonntag|morgen|[üu]bermorgen|heute|n[äa]chste woche)\b", re.I)
+
+    def _notiz_gueltig(self, n: dict, jetzt: float | None = None) -> bool:
+        jetzt = jetzt or time.time()
+        bis = str(n.get("bis") or "")
+        if bis:
+            try:
+                return datetime.fromtimestamp(jetzt).date() <= datetime.strptime(bis, "%Y-%m-%d").date()
+            except ValueError:
+                pass
+        try:
+            ts = float(n.get("ts"))
+        except (TypeError, ValueError):
+            return True
+        text = str(n.get("text") or "")
+        # "am 17. Dezember" / "am 17.12." -> nach diesem Tag nicht mehr gueltig
+        monate = ("januar", "februar", "märz", "april", "mai", "juni", "juli", "august",
+                  "september", "oktober", "november", "dezember")
+        m = re.search(r"\b(\d{1,2})\.\s*(" + "|".join(monate) + r")\b", text, re.I) \
+            or re.search(r"\b(\d{1,2})\.(\d{1,2})\.(?!\d)", text)
+        if m:
+            try:
+                mon = monate.index(m.group(2).lower()) + 1 if not m.group(2).isdigit() else int(m.group(2))
+                basis = datetime.fromtimestamp(ts)
+                d = datetime(basis.year, mon, int(m.group(1)))
+                if d.date() < basis.date():
+                    d = d.replace(year=basis.year + 1)
+                return datetime.fromtimestamp(jetzt).date() <= d.date()
+            except ValueError:
+                pass
+        if self._NOTIZ_ZEIT_RE.search(text):
+            return jetzt - ts < 8 * 86400
+        return True
+
     def _bot_save_note(self, text: str, ts: float | None = None,
-                       gruppe: str | None = None) -> None:
+                       gruppe: str | None = None, bis: str = "") -> None:
         """Haengt eine Notiz ans Notizbuch (voice.bot.notebook) an -- im
         Speicher (fuer sofortige Wirkung) UND auf der Platte (ueberlebt
         Neustarts). Read-modify-write gegen die Disk-Datei wie in
@@ -7124,6 +7264,8 @@ class TXServer:
         if not text:
             return
         entry = {"ts": ts or time.time(), "text": text}
+        if bis:
+            entry["bis"] = bis
         if gruppe is None:
             gruppe = self._gruppe_von(_BOT_RAUM.get())
         notebook = self._notizbuch_ziel(self.cfg.setdefault("voice", {}), gruppe)
@@ -7666,7 +7808,9 @@ class TXServer:
         "er über den Empfänger sagt, in Du-Form; was er über Robert sagt ('du funktionierst wieder', "
         "'du bist zurück'), in Ich-Form, denn Robert spricht den Satz selbst.\n"
         "merken: jemand bittet Robert, sich selbst etwas zu merken. text ist nur der Inhalt "
-        "als ein Satz mit Namen, Zeitangaben wörtlich; an und von sind null.\n"
+        "als ein Satz mit Namen, Zeitangaben wörtlich; an und von sind null. Betrifft die Notiz "
+        "einen Termin oder etwas Zeitlich-Begrenztes (Geburtstag, Feier, Urlaub, Arzt), setze "
+        "bis auf dessen letzten Tag als \"JJJJ-MM-TT\" (Datum nach 'Heute ist'); sonst null.\n"
         "Nicht aufnehmen: Nachrichten, die Robert selbst gerade zugestellt hat (seine Zeile "
         "beginnt mit 'X, ich soll dir was ausrichten'), Beleidigendes oder Bedrohliches, "
         "bloßes Grüßen in die Runde, die Bitte, jemanden zu begrüßen, der gerade selbst im Gespräch spricht oder von Robert schon begrüßt wurde. Gibt es nichts davon, antworte {\"auftraege\": []}.")
@@ -7765,6 +7909,7 @@ class TXServer:
                 "'Robert (du)' ist Robert selbst", "Namen mit '(du)' sind die KI-Funker selbst")
         roh = await self._ollama_text(
             bot, system,
+            f"Heute ist {self._WOCHENTAGE[datetime.now().weekday()]}, {datetime.now():%d.%m.%Y}.\n\n"
             f"Gespräch:\n{ausschnitt}\n\nNamen, die auf dem Kanal vorkommen: {namen}\n\n"
             + (self._NACHGANG_AUFGABE if len(bot_namen) < 2 else
                self._NACHGANG_AUFGABE.replace("bittet Robert", f"bittet {' oder '.join(bot_namen)}")),
@@ -7773,7 +7918,7 @@ class TXServer:
         auftraege = [x for x in (d.get("auftraege") or []) if isinstance(x, dict)]
         nachr = [dict(x, satz=x.get("text")) for x in auftraege
                  if str(x.get("art") or "").lower().startswith("ausricht")]
-        notizen = [x.get("text") for x in auftraege
+        notizen = [(x.get("text"), x.get("bis")) for x in auftraege
                    if str(x.get("art") or "").lower().startswith("merk")]
         for an_r, von_r in rueckgruss:
             if not any(self._namen_norm(str(n.get("an") or "")) == self._namen_norm(an_r) for n in nachr):
@@ -7828,8 +7973,15 @@ class TXServer:
         if will_notiz:
             alte = [x.get("text", "") for x in (bot.get("notebook") or [])
                     if isinstance(x, dict) and jetzt - float(x.get("ts") or 0) < 14 * 86400]
-            for t in notizen:
+            for t, bis in notizen:
                 t = re.sub(r"\s+", " ", str(t or "")).strip()
+                bis = str(bis or "").strip()
+                try:
+                    _d = datetime.strptime(bis, "%Y-%m-%d")
+                    if not (datetime.now() - timedelta(days=1) <= _d <= datetime.now() + timedelta(days=400)):
+                        bis = ""
+                except ValueError:
+                    bis = ""
                 if len(t) < 8 or any(difflib.SequenceMatcher(None, t.lower(), a.lower(),
                                                               autojunk=False).ratio() > 0.6
                                      for a in alte):
@@ -7837,8 +7989,8 @@ class TXServer:
                 alte.append(t)
                 erg["notizen"].append(t)
                 if speichern:
-                    self._bot_save_note(t)
-                    log.info("[%s] Nachgang: Notiz: %s", room_name, t)
+                    self._bot_save_note(t, bis=bis)
+                    log.info("[%s] Nachgang: Notiz: %s%s", room_name, t, f" (gilt bis {bis})" if bis else "")
         if not (erg["nachrichten"] or erg["notizen"]):
             log.info("[%s] Nachgang: nichts zu tun (%d Zeilen)", room_name, len(zeilen))
         return erg
@@ -8351,7 +8503,7 @@ class TXServer:
         # sonst blaeht sich der Prompt mit der Zeit unbegrenzt auf.
         notebook = bot.get("notebook") or []
         if notebook:
-            recent_notes = notebook[-12:]
+            recent_notes = [n for n in notebook if not isinstance(n, dict) or self._notiz_gueltig(n)][-12:]
             # Mit Datum der Notiz (2026-09-24): "Gottfried hat am Samstag
             # Geburtstag" ist sonst in einer Woche nicht mehr einzuordnen, und
             # das Modell soll Wochentage NICHT selbst in Daten umrechnen -- im
@@ -8731,6 +8883,9 @@ class TXServer:
                                       + ("" if raw else ": keine Antwort"))
         _lldt = time.time() - _t0
         log.info("KI-Funker LLM (%s): %.1fs", provider, _lldt)
+        if not _kstufen:
+            self._llm_zeit_merken(provider, bot.get(self._KETTE_FELD.get(provider, "")) or "",
+                                  _lldt, bool(raw))
         if room_name:
             self._llm_letzte = (time.time(), _lldt)   # fuer die Statusseite
         ans = ""
@@ -9002,6 +9157,7 @@ class TXServer:
             except asyncio.TimeoutError:
                 raw, fehl = "", f"länger als {grenze:.0f} s"
             dt = time.time() - t1
+            self._llm_zeit_merken(s["anbieter"], s["modell"], dt, bool(raw), fehl if not raw else "")
             if i:
                 self._ausweich_letzt = (time.time(), f"{grund} -> {s['name']}", round(dt, 1), bool(raw))
                 if room_name and trace_ts is not None:
@@ -9010,12 +9166,16 @@ class TXServer:
                                           f"{grund} -- {s['name']} {s['modell']}"
                                           + ("" if raw else ": keine Antwort"))
             if raw:
+                self._stoerung_pruefen("kette", True, "", "✅ Antwort-Kette: antwortet wieder", schwelle=3)
                 if i:
                     log.warning("KI-Funker: Stufe %d (%s) antwortet nach %s (%.1fs)",
                                 i + 1, s["name"], grund, dt)
                 return raw
             log.warning("KI-Funker: %s %s -- nächste Stufe", s["name"], fehl)
             grund = f"{s['name']}: {fehl}"
+        self._stoerung_pruefen("kette", False,
+                               "⚠️ Antwort-Kette: keine Stufe antwortet (zuletzt " + grund + ") – Robert und Susi schweigen",
+                               "", schwelle=3)
         return ""
 
     async def _llm_ollama_cloud(self, bot: dict, system: str, messages: list,
@@ -10314,7 +10474,10 @@ class TXServer:
                         ts = float(n.get("ts") or time.time())
                     except (TypeError, ValueError):
                         ts = time.time()
-                    nb.append({"ts": ts, "text": tx[:300]})
+                    eintrag = {"ts": ts, "text": tx[:300]}
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(n.get("bis") or "")):
+                        eintrag["bis"] = n["bis"]
+                    nb.append(eintrag)
                 bot["notebook"] = nb[-self._NOTEBOOK_MAX:]
             for key in self._GRENZEN["bot"]:
                 if key in body:
@@ -13798,6 +13961,76 @@ class TXServer:
         "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5"),
     }
 
+    # Antwortzeiten je Anbieter (15.12.): Eine einzelne 10-s-Antwort von Gemini
+    # liess Robert auf ein veraltetes Thema antworten. Jeder Modellaufruf (je Stufe
+    # der Kette) wird mit Anbieter, Modell, Dauer und Erfolg protokolliert, die
+    # Auswertung steht im Admin unter KI-Dienste.
+    _LLM_ZEITEN_MAX = 20000
+
+    def _llm_zeit_merken(self, anbieter: str, modell: str, dt: float, ok: bool, fehler: str = "") -> None:
+        try:
+            pfad = _DATEN / "llm_zeiten.jsonl"
+            zeile = json.dumps({"ts": round(time.time(), 1), "a": anbieter, "m": modell or "",
+                                "dt": round(dt, 2), "ok": bool(ok), "f": fehler[:60]},
+                               ensure_ascii=False)
+            n = getattr(self, "_llm_zeiten_n", None)
+            if n is None:
+                try:
+                    n = sum(1 for _ in open(pfad, "rb"))
+                except OSError:
+                    n = 0
+            if n > self._LLM_ZEITEN_MAX:
+                zeilen = pfad.read_text(encoding="utf-8").splitlines()[-self._LLM_ZEITEN_MAX // 2:]
+                pfad.write_text("\n".join(zeilen) + "\n", encoding="utf-8")
+                n = len(zeilen)
+            with open(pfad, "a", encoding="utf-8") as f:
+                f.write(zeile + "\n")
+            self._llm_zeiten_n = n + 1
+        except Exception as e:
+            log.warning("LLM-Zeit nicht protokolliert: %s", e)
+
+    async def handle_admin_llm_zeiten(self, request):
+        """GET ?tage=3: je Anbieter/Modell Anzahl, Erfolgsquote, Median, 95. Perzentil, Maximum;
+        dazu die langsamsten und fehlgeschlagenen Aufrufe der letzten Tage."""
+        _, err = await self._require_admin(request)
+        if err:
+            return err
+        try:
+            tage = max(1, min(30, int(request.query.get("tage", "3"))))
+        except ValueError:
+            tage = 3
+        grenze = time.time() - tage * 86400
+        zeilen = []
+        try:
+            for l in open(_DATEN / "llm_zeiten.jsonl", encoding="utf-8"):
+                try:
+                    z = json.loads(l)
+                except ValueError:
+                    continue
+                if z.get("ts", 0) >= grenze:
+                    zeilen.append(z)
+        except OSError:
+            pass
+        je: dict = {}
+        for z in zeilen:
+            je.setdefault((z["a"], z.get("m", "")), []).append(z)
+
+        def pz(werte, q):
+            werte = sorted(werte)
+            return werte[min(len(werte) - 1, int(q * len(werte)))] if werte else 0.0
+        stat = []
+        for (a, m), l in sorted(je.items()):
+            gut = [x["dt"] for x in l if x.get("ok")]
+            stat.append({"anbieter": self._KETTE_NAME.get(a, a), "id": a, "modell": m, "n": len(l),
+                         "ok": round(100 * len(gut) / len(l)), "median": round(pz(gut, .5), 1),
+                         "p95": round(pz(gut, .95), 1), "max": round(max(gut, default=0.0), 1),
+                         "ueber10": sum(1 for x in gut if x > 10)})
+        auff = sorted((x for x in zeilen if not x.get("ok") or x["dt"] > 8), key=lambda x: -x["ts"])[:15]
+        for x in auff:
+            x["zeit"] = datetime.fromtimestamp(x["ts"]).strftime("%d.%m. %H:%M:%S")
+            x["anbieter"] = self._KETTE_NAME.get(x["a"], x["a"])
+        return web.json_response({"tage": tage, "statistik": stat, "auffaellig": auff})
+
     _OR_GRATIS = (0.0, [])
     _OR_ALLE: set = set()
 
@@ -16572,6 +16805,7 @@ class TXServer:
         self._spiel_task = asyncio.create_task(self._spiel_loop())
         self._panel_warm_task = asyncio.create_task(self._panel_warm_loop())
         self._telegram_task = asyncio.create_task(self._telegram_loop())
+        self._stoerung_task = asyncio.create_task(self._stoerung_loop())
 
     def build_app(self) -> web.Application:
         app = web.Application(middlewares=[self.cors_middleware])
@@ -16708,6 +16942,7 @@ class TXServer:
         app.router.add_get ("/api/admin/crosslink", self.handle_admin_crosslink)
         app.router.add_post("/api/admin/crosslink", self.handle_admin_crosslink)
         app.router.add_get ("/api/admin/gemini-models", self.handle_admin_gemini_models)
+        app.router.add_get ("/api/admin/llm-zeiten", self.handle_admin_llm_zeiten)
         app.router.add_get ("/api/admin/replay-anbieter", self.handle_admin_replay_anbieter)
         app.router.add_get ("/api/admin/mistral-models", self.handle_admin_mistral_models)
 

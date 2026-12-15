@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRN-Repeater Admin</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#0d1117; color:#dce8f0;
+         max-width: 720px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.2rem; }
+  .card { background:#141c2b; border:1px solid #2a3f5f; border-radius:8px;
+          padding:14px 16px; margin-bottom:14px; }
+  .row { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+  .badge { font-weight:700; padding:2px 8px; border-radius:4px; font-size:.8rem; }
+  .on { background:#1a7a05; color:#eafff0; }
+  .off { background:#7a1a1a; color:#ffecec; }
+  .clients { font-size:.85rem; color:#8aabbf; margin-top:6px; }
+  input, button { font-family:inherit; font-size:.9rem; }
+  input[type=text], input[type=password] {
+    width:100%; box-sizing:border-box; background:#0e1520; border:1px solid #2a3f5f;
+    color:#dce8f0; border-radius:6px; padding:6px 8px; margin-bottom:8px; }
+  label { font-size:.78rem; color:#8aabbf; display:block; margin-top:6px; }
+  button { background:#4fc3f7; color:#06202b; border:none; border-radius:6px;
+           padding:7px 14px; cursor:pointer; font-weight:600; margin-right:8px; }
+  button.danger { background:#f77; }
+  button.ghost { background:transparent; border:1px solid #2a3f5f; color:#dce8f0; }
+  #login { max-width:320px; margin:80px auto; }
+  .hidden { display:none; }
+  details summary { cursor:pointer; color:#4fc3f7; font-size:.85rem; margin-top:8px; }
+  .msg { font-size:.8rem; margin-top:6px; }
+  .msg.ok { color:#7ee787; } .msg.err { color:#ff7b72; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h1>📡 FRN-Repeater Admin</h1>
+  <input type="password" id="pw" placeholder="Passwort" onkeydown="if(event.key==='Enter')login()">
+  <button onclick="login()">Anmelden</button>
+  <div class="msg err" id="login-msg"></div>
+</div>
+
+<div id="main" class="hidden">
+  <h1>📡 FRN-Repeater Admin <button class="ghost" style="float:right" onclick="loadStatus()">↻</button></h1>
+  <div id="gateways"></div>
+</div>
+
+<script>
+let TOKEN = localStorage.getItem("frnAdminToken") || "";
+
+async function login() {
+  const pw = document.getElementById("pw").value;
+  const r = await fetch("/api/login", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({password: pw})});
+  const d = await r.json();
+  if (d.error) { document.getElementById("login-msg").textContent = d.error; return; }
+  TOKEN = d.token;
+  localStorage.setItem("frnAdminToken", TOKEN);
+  showMain();
+}
+
+function showMain() {
+  document.getElementById("login").classList.add("hidden");
+  document.getElementById("main").classList.remove("hidden");
+  loadStatus();
+}
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({}, opts.headers, {"X-Token": TOKEN});
+  const r = await fetch(path, opts);
+  if (r.status === 401) {
+    localStorage.removeItem("frnAdminToken");
+    location.reload();
+    return new Promise(() => {});
+  }
+  return r.json();
+}
+
+async function loadStatus() {
+  const d = await api("/api/status");
+  const el = document.getElementById("gateways");
+  el.innerHTML = "";
+  for (const gw of ["gw1", "gw2"]) {
+    const s = d[gw];
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `
+      <div class="row">
+        <b>${s.name}</b>
+        <span class="badge ${s.active ? 'on' : 'off'}">${s.active ? 'LÄUFT' : 'GESTOPPT'}</span>
+      </div>
+      <div class="row" style="font-size:.85rem;color:#8aabbf">
+        <span>Server-Verbindung: ${s.connected ? '✓ verbunden' : '– getrennt'}</span>
+        <button class="ghost" onclick="restart('${gw}')">Neustart</button>
+      </div>
+      ${(s.tx_active || s.rx_active) ? `
+      <div class="row" style="background:#1a2e1a;border-radius:6px;padding:6px 10px;margin-top:6px">
+        <span style="font-weight:700;color:#7ee787">
+          ${s.rx_active ? '🔴 EMPFANG — Funkgerät sendet gerade ins Netzwerk' : ''}
+          ${s.tx_active ? '📡 SENDET — Netzwerk sendet gerade zum Funkgerät' : ''}
+        </span>
+      </div>` : `
+      <div class="row" style="font-size:.78rem;color:#556;margin-top:6px">
+        <span>⚪ derzeit kein Betrieb</span>
+      </div>`}
+      <div class="clients">${s.clients.length ? 'Zuletzt gesehen: ' + s.clients.join(', ') : 'keine Client-Aktivität geloggt'}</div>
+      <div class="row" style="margin-top:10px;gap:10px">
+        <span style="font-size:.85rem;color:#8aabbf;white-space:nowrap">🔊 Lautstärke</span>
+        <input type="range" min="0" max="100" value="${s.volume ?? 0}" id="vol-${gw}"
+               style="flex:1" oninput="document.getElementById('vol-val-${gw}').textContent=this.value+'%'"
+               onchange="setVolume('${gw}', this.value)">
+        <span id="vol-val-${gw}" style="font-size:.85rem;width:42px;text-align:right">${s.volume ?? '?'}%</span>
+      </div>
+      ${s.vox_dependent && s.volume !== null && s.volume < 90 ? '<div class="msg err" style="margin-top:2px">⚠ Niedriger Pegel kann bei diesem VOX-gesteuerten Gateway die Sendetastung verhindern.</div>' : ''}
+      <div class="row" style="margin-top:6px;gap:10px">
+        <span style="font-size:.85rem;color:#8aabbf;white-space:nowrap">🎙 Mikrofon <span style="color:#556">(Empfang vom Funkgerät)</span></span>
+        <input type="range" min="0" max="100" value="${s.mic ?? 0}" id="mic-${gw}"
+               style="flex:1" ${s.agc ? 'disabled' : ''}
+               oninput="document.getElementById('mic-val-${gw}').textContent=this.value+'%'"
+               onchange="setMic('${gw}', this.value)">
+        <span id="mic-val-${gw}" style="font-size:.85rem;width:42px;text-align:right">${s.mic ?? '?'}%</span>
+      </div>
+      <div class="row" style="font-size:.78rem;color:#8aabbf;margin-top:2px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" ${s.agc ? 'checked' : ''} onchange="setAgc('${gw}', this.checked)">
+          Auto-Gain-Regelung ${s.agc ? '(passt Mic-Pegel automatisch live an — Regler oben nur Anzeige)' : '(aus — Regler oben ist fest einstellbar)'}
+        </label>
+      </div>
+      <details>
+        <summary>Einstellungen bearbeiten</summary>
+        <div id="cfg-${gw}">lädt…</div>
+      </details>
+    `;
+    el.appendChild(div);
+    div.querySelector("details").addEventListener("toggle", (e) => {
+      if (e.target.open) loadConfig(gw);
+    });
+  }
+}
+
+async function loadConfig(gw) {
+  const d = await api(`/api/config/${gw}`);
+  const el = document.getElementById(`cfg-${gw}`);
+  el.innerHTML = Object.entries(d).map(([field, val]) => `
+    <label>${field}</label>
+    <input type="text" data-field="${field}" value="${val.replace(/"/g,'&quot;')}">
+  `).join("") + `
+    <button onclick="saveConfig('${gw}', false)">Speichern</button>
+    <button onclick="saveConfig('${gw}', true)">Speichern + Neustart</button>
+    <div class="msg" id="msg-${gw}"></div>
+  `;
+}
+
+async function saveConfig(gw, restart) {
+  const el = document.getElementById(`cfg-${gw}`);
+  const body = { restart };
+  el.querySelectorAll("input[data-field]").forEach(inp => {
+    body[inp.dataset.field] = inp.value;
+  });
+  const d = await api(`/api/config/${gw}`, {method:"POST",
+    headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+  const msg = document.getElementById(`msg-${gw}`);
+  if (d.error) { msg.textContent = "Fehler: " + d.error; msg.className = "msg err"; return; }
+  msg.textContent = d.restarted ? "Gespeichert, Dienst neu gestartet." : "Gespeichert.";
+  msg.className = "msg ok";
+  setTimeout(loadStatus, 1500);
+}
+
+async function restart(gw) {
+  await api(`/api/restart/${gw}`, {method:"POST"});
+  setTimeout(loadStatus, 1500);
+}
+
+async function setVolume(gw, percent) {
+  await api(`/api/volume/${gw}`, {method:"POST",
+    headers:{"Content-Type":"application/json"}, body: JSON.stringify({percent: parseInt(percent)})});
+  setTimeout(loadStatus, 800);
+}
+
+async function setMic(gw, percent) {
+  await api(`/api/mic/${gw}`, {method:"POST",
+    headers:{"Content-Type":"application/json"}, body: JSON.stringify({percent: parseInt(percent)})});
+  setTimeout(loadStatus, 800);
+}
+
+async function setAgc(gw, on) {
+  await api(`/api/agc/${gw}`, {method:"POST",
+    headers:{"Content-Type":"application/json"}, body: JSON.stringify({on})});
+  setTimeout(loadStatus, 800);
+}
+
+if (TOKEN) showMain();
+// Fuer den Live-Betriebsindikator alle 4s automatisch aktualisieren,
+// solange kein Config-Bereich gerade aufgeklappt bearbeitet wird.
+setInterval(() => {
+  if (document.getElementById("main").classList.contains("hidden")) return;
+  if (document.querySelector("details[open]")) return;
+  loadStatus();
+}, 4000);
+</script>
+</body>
+</html>

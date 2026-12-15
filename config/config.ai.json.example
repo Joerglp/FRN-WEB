@@ -52,9 +52,9 @@
     },
     "archive_denoise": {"enabled": false, "url": "", "timeout_s": 20},
     "benachrichtigung": {
-      "_comment": "Nachricht, wenn ein KI-Funker ein- oder ausgeschaltet wird (Funkbefehl oder Admin-Seite). Telegram direkt (Bot bei @BotFather anlegen: token und chat_id) und/oder Webhook (POST-JSON, z.B. Home-Assistant-Webhook, ntfy, Discord). bei: aus, an oder beides. min_abstand_s: dieselbe Meldung hoechstens so oft. steuerung=true: Telegram-Befehle /robert an|aus [Raum], /susi ..., /status (nur aus chat_id; eigener Bot, nicht gleichzeitig von anderen Programmen abgefragt). Zugangsdaten nie ins Git.",
+      "_comment": "Nachricht, wenn ein KI-Funker ein- oder ausgeschaltet wird (Funkbefehl oder Admin-Seite). Telegram direkt (Bot bei @BotFather anlegen: token und chat_id) und/oder Webhook (POST-JSON, z.B. Home-Assistant-Webhook, ntfy, Discord). bei: aus, an (Ein-/Ausschalten), stoerung und behoben (GPU-Box-Dienste, Repeater, Antwort-Kette fallen aus bzw. sind wieder da). min_abstand_s: dieselbe Meldung hoechstens so oft. steuerung=true: Telegram-Befehle /robert an|aus [Raum], /susi ..., /status (nur aus chat_id; eigener Bot, nicht gleichzeitig von anderen Programmen abgefragt). Zugangsdaten nie ins Git.",
       "enabled": false,
-      "bei": ["aus", "an"],
+      "bei": ["aus", "an", "stoerung", "behoben"],
       "min_abstand_s": 60,
       "telegram": {"enabled": false, "token": "", "chat_id": "", "steuerung": false},
       "webhook": {"enabled": false, "url": "", "secret": ""}

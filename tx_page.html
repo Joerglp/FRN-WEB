@@ -2770,6 +2770,19 @@ body { transition: margin .25s ease; }
         </div>
       </div>
       <div class="adm-card">
+        <div class="adm-card-title">⏱ Antwortzeiten der Anbieter</div>
+        <div class="adm-card-sub">Jeder Modellaufruf des Funks wird gemessen (je Stufe der Kette). Median = typische Zeit,
+          95 % = langsamste der 20 Antworten, „&gt; 10 s“ = so viele Antworten kamen zu spät fürs Gespräch.
+          Die Quote zeigt, wie oft die Stufe überhaupt etwas geliefert hat.</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          <select id="ki-zeiten-tage" onchange="kiZeitenLaden()">
+            <option value="1">heute</option><option value="3" selected>3 Tage</option>
+            <option value="7">7 Tage</option><option value="30">30 Tage</option></select>
+          <button type="button" class="btn-save" style="padding:4px 12px" onclick="kiZeitenLaden()">Aktualisieren</button>
+        </div>
+        <div id="ki-zeiten"></div>
+      </div>
+      <div class="adm-card">
         <div class="adm-card-title">🧩 Aufgaben &amp; Zuweisung</div>
         <div class="adm-card-sub">Welcher Dienst was erledigt. Graue Zeilen sind fest verdrahtet und nur zur Übersicht.</div>
         <div id="ki-aufgaben"></div>
@@ -5653,11 +5666,12 @@ function renderBotNotebook(list) {
     const row = document.createElement("div");
     row.className = "bot-notebook-row";
     row.dataset.ts = n.ts;
+    row.dataset.bis = n.bis || "";
     row.style.cssText = "display:flex;gap:8px;margin-bottom:6px;align-items:flex-start";
     const dt = n.ts ? new Date(n.ts * 1000).toLocaleString("de-DE") : "";
     row.innerHTML = `
       <div style="flex:0 0 130px;color:var(--text-muted);font-size:.78em;padding-top:2px">${esc(dt)}</div>
-      <div style="flex:1;padding-top:2px">${esc(n.text || "")}</div>
+      <div style="flex:1;padding-top:2px">${esc(n.text || "")}${n.bis ? ` <span style="color:var(--text-muted);font-size:.85em">(gilt bis ${esc(n.bis)})</span>` : ""}</div>
       <button type="button" onclick="this.parentElement.remove()"
               style="flex:0 0 auto;background:none;border:1px solid var(--dim);
                      color:var(--muted);border-radius:6px;padding:4px 10px;cursor:pointer">✕</button>`;
@@ -5748,7 +5762,8 @@ async function notizVorschlag(id, aktion, btn) {
 function collectBotNotebook() {
   return Array.from(document.querySelectorAll("#bot-notebook-list .bot-notebook-row")).map(row => ({
     ts:   parseFloat(row.dataset.ts) || 0,
-    text: row.querySelector("div:nth-child(2)").textContent,
+    text: row.querySelector("div:nth-child(2)").firstChild.textContent,
+    bis:  row.dataset.bis || "",
   }));
 }
 
@@ -6352,6 +6367,35 @@ function kiKostenZeigen(k) {
     <div class="adm-hint" style="margin-top:8px">Hochrechnung Monat: <b>${eur(k.prognose_eur)}</b> · letzte 14 Tage (Balken = Tageskosten, Maus darüber für Details)</div>
     <div style="display:flex;gap:3px;align-items:flex-end;height:78px;margin-top:4px">${bal}</div>`;
 }
+async function kiZeitenLaden() {
+  const box = document.getElementById("ki-zeiten");
+  if (!box) return;
+  const tage = document.getElementById("ki-zeiten-tage").value;
+  try {
+    const r = await adminFetch("/api/admin/llm-zeiten?tage=" + tage);
+    const d = await r.json();
+    if (!r.ok) { box.textContent = d.error || r.status; return; }
+    if (!d.statistik.length) { box.innerHTML = '<div class="adm-hint">Noch keine Messwerte.</div>'; return; }
+    const th = 'style="text-align:right;padding:2px 8px"';
+    let h = `<table style="border-collapse:collapse;font-size:.85rem"><tr style="color:var(--muted)">
+      <td>Anbieter · Modell</td><td ${th}>Aufrufe</td><td ${th}>Quote</td><td ${th}>Median</td>
+      <td ${th}>95 %</td><td ${th}>max</td><td ${th}>&gt; 10 s</td></tr>`;
+    d.statistik.forEach(x => {
+      const farbe = x.ok < 90 ? "var(--red)" : "inherit";
+      h += `<tr><td>${esc(x.anbieter)} · ${esc(x.modell || "-")}</td><td ${th}>${x.n}</td>
+        <td style="text-align:right;padding:2px 8px;color:${farbe}">${x.ok} %</td>
+        <td ${th}>${x.median} s</td><td ${th}>${x.p95} s</td><td ${th}>${x.max} s</td><td ${th}>${x.ueber10}</td></tr>`;
+    });
+    h += "</table>";
+    if (d.auffaellig.length) {
+      h += '<details style="margin-top:8px"><summary class="adm-hint" style="cursor:pointer">Langsame und fehlgeschlagene Aufrufe</summary>' +
+        d.auffaellig.map(x => `<div class="adm-hint" style="margin:2px 0">${esc(x.zeit)} · ${esc(x.anbieter)} ${esc(x.m || "")} · ${x.dt} s · ` +
+          (x.ok ? "ok" : "<b>Fehler</b>" + (x.f ? " (" + esc(x.f) + ")" : "")) + "</div>").join("") + "</details>";
+    }
+    box.innerHTML = h;
+  } catch (e) { box.textContent = "Fehler: " + e; }
+}
+
 async function kiLaden(d) {
   const st = document.getElementById("ki-stand");
   try {
@@ -6361,6 +6405,7 @@ async function kiLaden(d) {
       if (!r.ok || d.error) { st.textContent = "nicht geladen: " + (d.error || r.status); return; }
     }
     kiDaten = d;
+    kiZeitenLaden();
     if (d.antwort_kette) {
       kiKetteAnb = d.antwort_kette.anbieter;
       kiKette = d.antwort_kette.stufen.map(x => ({...x}));

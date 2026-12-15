@@ -1,0 +1,24 @@
+[Unit]
+Description=FRN Gateway 1 - Eickelborn-CH74 (PTT GPIO4)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/frn-gw1
+ExecStartPre=/bin/sleep 10
+ExecStartPre=/bin/rm -f /opt/frn-gw1/frn-gw1.pid
+ExecStart=/opt/frn-gw1/FRNClientConsole debug
+Restart=always
+RestartSec=5
+User=joerg
+Group=joerg
+SupplementaryGroups=gpio audio dialout
+
+# Versteckt die neue libgpiod-v2-Bibliothek NUR fuer diesen Dienst, damit der
+# Client auf die alte v1-API (libgpiod.so.2) ausweicht, die er tatsaechlich
+# unterstuetzt. Rest des Systems (gpiod-Tools, rpi-systemd-gpio) unberuehrt.
+BindPaths=/dev/null:/lib/arm-linux-gnueabihf/libgpiod.so.3
+
+[Install]
+WantedBy=multi-user.target

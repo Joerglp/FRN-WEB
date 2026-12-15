@@ -24,6 +24,7 @@ tagesprogramm.json
 tagesrueckblick.json
 nachrichten.json
 angesprochen.json
+llm_zeiten.jsonl
 
 # Raum-Konten mit Passwörtern (Vorlage: tx_rooms.json.example)
 tx_rooms.json

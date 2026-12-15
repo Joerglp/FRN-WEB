@@ -13,7 +13,7 @@ Geheimnisse (Token, Passwörter, API-Schlüssel) stehen hier nie im Klartext.
 | `tx_rooms.json`, `tx_users.json`, `tx_tokens.json` | Räume, Web-Benutzer, Login-Tokens | Admin › Zugang |
 | `speaker_enrollments.json` | Sprecher-Stimmabdrücke | Admin › Funk & Audio › Sprecher-Erkennung |
 | `tagesprogramm.json`, `tagesrueckblick.json`, `nachrichten.json`, `notiz_vorschlaege.json` | täglich erzeugte Inhalte / Notizbuch-Vorschläge | automatisch |
-| `bot_state.json`, `bot_replies.jsonl`, `angesprochen.json`, `spiel_debug.jsonl`, `claude_usage.json` | Laufzeit-Zustand und Protokolle des Bots | automatisch |
+| `bot_state.json`, `bot_replies.jsonl`, `angesprochen.json`, `llm_zeiten.jsonl`, `spiel_debug.jsonl`, `claude_usage.json` | Laufzeit-Zustand und Protokolle des Bots | automatisch |
 | `voices/`, `stimmen_ref/`, `piper/` | Sprachdateien / Referenzstimmen | von Hand |
 
 ## 2. Rangfolge beim KI-Funker (`_bot_cfg`, `frn_tx_server.py`)
