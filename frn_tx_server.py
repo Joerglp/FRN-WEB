@@ -2889,10 +2889,84 @@ class TXServer:
     # gesendet hat. Das Protokoll haengt nicht am Mitschnitt.
     _PROTOKOLL_MAX = 5000
 
+    # Angesprochene Anlaesse (15.12.): Der Verlauf im Prompt reicht nur eine Stunde
+    # zurueck (und das Modell ueberliest ihn). So gratulierte Robert am 14.12. mehrfach
+    # und am 15.12. noch einmal "nachtraeglich", die Goldene Hochzeit sprach er binnen
+    # zehn Minuten zweimal an. Darum steht hier dauerhaft, WEM er WOZU schon etwas
+    # gesagt hat; der Prompt bekommt die Liste fuer die gerade anwesenden Personen.
+    _ANLASS_ARTEN = (
+        ("Geburtstag", re.compile(r"geburtstag|gl[üu]ckwunsch|gratul|alles gute zum", re.I)),
+        ("Hochzeit/Jubiläum", re.compile(r"hochzeit|verheiratet|jubil[äa]um|hochzeitstag", re.I)),
+        ("Urlaub", re.compile(r"urlaub|ferien", re.I)),
+        ("Krankheit/Arzt", re.compile(r"krankenhaus|\boperation|\bop\b|\barzt\b|gute besserung|genesung", re.I)),
+    )
+    _ANGESPROCHEN_TAGE = 4
+
+    def _angesprochen_laden(self) -> list:
+        if getattr(self, "_angesprochen", None) is None:
+            try:
+                d = json.loads((_DATEN / "angesprochen.json").read_text(encoding="utf-8"))
+                self._angesprochen = [x for x in d if isinstance(x, dict)]
+            except Exception:
+                self._angesprochen = []
+        return self._angesprochen
+
+    def _angesprochen_merken(self, antwort: str, t0: float) -> None:
+        """Erkennt in einer gesendeten Antwort Anlaesse je Person und hakt sie ab."""
+        try:
+            bot = self._bot_cfg()
+            namen = [n for n in self._bekannte_namen(bot) if n]
+            if not namen:
+                return
+            liste = self._angesprochen_laden()
+            wer = bot.get("name") or "Robert"
+            neu = []
+            saetze = re.split(r"(?<=[.!?])\s+", antwort)
+            for art, rx in self._ANLASS_ARTEN:
+                for satz in saetze:
+                    if not rx.search(satz):
+                        continue
+                    im_satz = [n for n in namen if re.search(rf"\b{re.escape(n)}\b", satz, re.I)]
+                    if not im_satz:
+                        im_satz = [n for n in namen if re.search(rf"\b{re.escape(n)}\b", antwort, re.I)]
+                        if len(im_satz) != 1:
+                            continue
+                    for n in im_satz:
+                        neu.append({"ts": t0, "person": n, "anlass": art, "bot": wer})
+            if not neu:
+                return
+            grenze = time.time() - self._ANGESPROCHEN_TAGE * 86400
+            liste[:] = [x for x in liste if float(x.get("ts") or 0) >= grenze] + neu
+            tmp = (_DATEN / "angesprochen.json").with_suffix(".tmp")
+            tmp.write_text(json.dumps(liste, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            tmp.replace(_DATEN / "angesprochen.json")
+            log.info("KI-Funker: Anlass abgehakt: %s", ", ".join(f"{x['person']}/{x['anlass']}" for x in neu))
+        except Exception as e:
+            log.warning("KI-Funker: Anlass-Merker nicht gespeichert: %s", e)
+
+    def _angesprochen_text(self, window: str) -> str:
+        """Liste der schon angesprochenen Anlaesse fuer Personen, die im Gespraech vorkommen."""
+        grenze = time.time() - self._ANGESPROCHEN_TAGE * 86400
+        je: dict = {}
+        for x in self._angesprochen_laden():
+            ts = float(x.get("ts") or 0)
+            if ts < grenze or str(x.get("person", "")).lower() not in window:
+                continue
+            je.setdefault((x["person"], x["anlass"]), []).append((ts, x.get("bot") or "Robert"))
+        zeilen = []
+        for (person, anlass), l in sorted(je.items()):
+            ts, wer = max(l)
+            d = datetime.fromtimestamp(ts)
+            zeilen.append(f"- {person}: {anlass} schon angesprochen ({len(l)}x, zuletzt "
+                          f"{self._WOCHENTAGE[d.weekday()]} {d:%d.%m. %H:%M}, von {wer})")
+        return "\n".join(zeilen)
+
     def _bot_protokoll(self, room: str, t0: float, t1: float, antwort: str,
                        gehoert: str, heard_ts: float) -> None:
         """Haengt eine gesendete Antwort an bot_replies.jsonl (eine Zeile je
         Antwort). Fehler hier duerfen den Funkbetrieb nicht stoeren."""
+        self._angesprochen_merken(antwort, t0)
         try:
             # bot: wer gesendet hat (seit Susi, 2026-10-14) -- aeltere
             # Zeilen ohne das Feld sind Robert.
@@ -5512,6 +5586,28 @@ class TXServer:
                 finally:
                     if _tok is not None:
                         _BOT_STREAM_CB.reset(_tok)
+                # Waehrend der Modellzeit kam noch ein Spruch dazu (15.12. 07:36: die
+                # Frage nach Heiligabend wurde erst transkribiert, als der Aufruf
+                # schon lief -- Robert antwortete auf ein aelteres Thema). Dann
+                # einmal mit dem frischen Verlauf neu fragen.
+                if answer and vs is None and not nachlegen and not fertig and hist:
+                    _tmax = max((t for t, w, _x in hist if not str(w).endswith(" (du)")), default=0.0)
+                    _neu = [e for e in self._room_hist.get(room_name, [])
+                            if e[0] > _tmax and not str(e[1]).endswith(" (du)")]
+                    if _neu:
+                        log.info("[%s] KI-Funker: %d neuer Spruch während der Modellzeit -- "
+                                 "Antwort mit frischem Verlauf neu erzeugt", room_name, len(_neu))
+                        hist = list(self._room_hist.get(room_name, []))
+                        if ab is not None:
+                            hist = [e for e in hist if e[0] >= ab]
+                        hist, _n2 = self._eigene_vor_ruf(hist, trigger_ts,
+                                                         f"{bot.get('name') or 'Robert'} (du)")
+                        self._debug_trace_get(room_name, heard_ts)["hist"] = hist
+                        _a2 = await self._bot_ollama(bot, hist, search_query=search_query,
+                                                     room_name=room_name, trace_ts=heard_ts,
+                                                     zusatz=zusatz)
+                        if _a2:
+                            answer = _a2
             if not answer:
                 fehler = self._debug_trace_get(room_name, heard_ts).get("llm_fehler")
                 if fehler:
@@ -7573,7 +7669,7 @@ class TXServer:
         "als ein Satz mit Namen, Zeitangaben wörtlich; an und von sind null.\n"
         "Nicht aufnehmen: Nachrichten, die Robert selbst gerade zugestellt hat (seine Zeile "
         "beginnt mit 'X, ich soll dir was ausrichten'), Beleidigendes oder Bedrohliches, "
-        "bloßes Grüßen in die Runde. Gibt es nichts davon, antworte {\"auftraege\": []}.")
+        "bloßes Grüßen in die Runde, die Bitte, jemanden zu begrüßen, der gerade selbst im Gespräch spricht oder von Robert schon begrüßt wurde. Gibt es nichts davon, antworte {\"auftraege\": []}.")
 
     # Vorpruefung ohne Modell: ohne passendes Wort im Ausschnitt gibt es nichts
     # zu tun (das Modell erfand sonst Notizen aus Belanglosem).
@@ -7703,6 +7799,12 @@ class TXServer:
                     continue
                 an = an[:1].upper() + an[1:]
                 if an.lower() in [n.lower() for n in bot_namen]:
+                    continue
+                # Empfaenger sendete gerade selbst: er ist da, eine Nachricht
+                # (meist eine Grussbitte) waere nachtraeglich fehl am Platz.
+                if zeilen and any(self._namen_norm(w) == self._namen_norm(an)
+                                  and t >= zeilen[-1][0] - 180 for t, w, _x in zeilen):
+                    log.info("Nachgang: Nachricht für %s verworfen (war gerade selbst auf dem Kanal)", an)
                     continue
                 doppelt = any(
                     self._namen_norm(a.get("an", "")) == self._namen_norm(an)
@@ -8231,6 +8333,13 @@ class TXServer:
                            "nicht, dass du dir das notiert hast. Anlässe wie "
                            "Geburtstag oder Urlaub sprichst du nur einmal an: "
                            "steht es schon in deinem Verlauf, lass es):\n" + notes_txt)
+        if recent:
+            _wf = " ".join(f"{who} {txt}" for _, who, txt in recent).lower()
+            _ang = self._angesprochen_text(_wf)
+            if _ang:
+                spaet.append("Das hast du (oder Susi) schon angesprochen. Sprich es NICHT noch "
+                             "einmal an, auch nicht nachträglich oder als Erinnerung, außer jemand "
+                             "fragt selbst danach:\n" + _ang)
         if recent and recent[-1][1] != own_tag:
             rb = self._rueckblick_hinweis(bot, recent[-1][2], jetzt_ts)
             if rb:
@@ -8561,6 +8670,9 @@ class TXServer:
             raw = await self._llm_mistral(bot, system, messages, room_name, trace_ts)
         elif provider == "ollama_cloud":
             raw = await self._llm_ollama_cloud(bot, system, messages, room_name, trace_ts)
+        elif provider in ("grok", "openrouter", "openai"):
+            raw = await {"grok": self._llm_grok, "openrouter": self._llm_openrouter,
+                         "openai": self._llm_openai}[provider](bot, system, messages, room_name, trace_ts)
         elif provider == "anthropic":
             # Claude Haiku als Hauptmodell (26.11., User: "als Hauptversion testen").
             # Ohne Antwort: bestehende Kette (GPU-Box, dann Mistral/Gemini).
@@ -9218,6 +9330,8 @@ class TXServer:
         key = (bot.get(pre + "_api_key") or "").strip()
         model = (bot.get(pre + "_model") or std_modell).strip()
         url = (bot.get(pre + "_url") or std_url).rstrip("/")
+        if pre == "openrouter":
+            model = await self._openrouter_modell_pruefen(model)
         messages = list(messages)
         if not messages or messages[-1].get("role") == "assistant":
             messages.append({"role": "user", "content": "(weiter)"})
@@ -12203,7 +12317,7 @@ class TXServer:
                 status=404)
         bot = dict(self._bot_cfg())
         provider = (body.get("provider") or "").strip().lower()
-        if provider in ("ollama", "gemini", "mistral", "ollama_cloud"):
+        if provider in self._REPLAY_ANBIETER:
             bot["provider"] = provider
             bot.pop("kette", None)
         if model:
@@ -13671,7 +13785,91 @@ class TXServer:
 
     # Nachspielen mit gewaehltem Anbieter (Mistral seit 05.11.2026)
     _REPLAY_MODELL_FELD = {"ollama": "ollama_model", "gemini": "gemini_model",
-                           "mistral": "mistral_model", "ollama_cloud": "ollama_cloud_model"}
+                           "mistral": "mistral_model", "ollama_cloud": "ollama_cloud_model",
+                           "grok": "grok_model", "openrouter": "openrouter_model",
+                           "openai": "openai_model", "anthropic": "anthropic_model"}
+    _REPLAY_ANBIETER = tuple(_REPLAY_MODELL_FELD)
+    # Vorschlaege fuer die Anbieter ohne Modell-Abfrage (Auswahl fuer das Nachspielen)
+    _REPLAY_VORSCHLAEGE = {
+        "grok": ("grok-4-fast-non-reasoning", "grok-4-fast-reasoning", "grok-3-mini"),
+        "openrouter": ("google/gemma-4-31b-it:free", "nvidia/nemotron-3-super-120b-a12b:free",
+                       "meta-llama/llama-3.3-70b-instruct:free"),
+        "openai": ("gpt-5-mini", "gpt-5-nano", "gpt-5"),
+        "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5"),
+    }
+
+    _OR_GRATIS = (0.0, [])
+    _OR_ALLE: set = set()
+
+    async def _openrouter_modell_pruefen(self, model: str) -> str:
+        """Vor dem Aufruf: gibt es das eingestellte OpenRouter-Modell noch?
+        Gratis-Modelle verschwinden oft (dann HTTP 404/400 und Robert schweigt).
+        Fehlt ein ':free'-Modell im Katalog, nimmt der Aufruf ein aktuelles
+        Gratis-Modell, bevorzugt vom selben Hersteller. Bezahlte Modelle bleiben
+        unangetastet. Die Liste liegt 1 h im Speicher; ist sie veraltet, wird sie
+        im Hintergrund erneuert, die Antwort wartet nicht darauf."""
+        t, liste = self._OR_GRATIS
+        if time.time() - t >= 3600:
+            if not liste:
+                await self._openrouter_gratis()        # erster Aufruf nach Start
+            else:
+                asyncio.create_task(self._openrouter_gratis())
+            t, liste = self._OR_GRATIS
+        if not liste or not self._OR_ALLE or model in self._OR_ALLE or not model.endswith(":free"):
+            return model
+        hersteller = model.split("/", 1)[0]
+        ersatz = next((m for m in liste if m.split("/", 1)[0] == hersteller), liste[0])
+        log.warning("KI-Funker: OpenRouter-Modell %s gibt es nicht mehr -- nehme %s "
+                    "(bitte in der Konfiguration ersetzen)", model, ersatz)
+        return ersatz
+
+    async def _openrouter_gratis(self) -> list:
+        """Aktuelle Gratis-Textmodelle von OpenRouter (die Liste wechselt oft;
+        die Modellliste ist oeffentlich, ein Schluessel ist dafuer nicht noetig).
+        1 Stunde im Speicher gehalten; bei Fehler leer -> feste Vorschlaege."""
+        t, liste = self._OR_GRATIS
+        if liste and time.time() - t < 3600:
+            return liste
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as sess:
+                async with sess.get("https://openrouter.ai/api/v1/models") as resp:
+                    daten = (await resp.json()).get("data") or []
+            jetzt = datetime.now().strftime("%Y-%m-%d")
+            ids = [m["id"] for m in daten
+                   if isinstance(m, dict) and str(m.get("id", "")).endswith(":free")
+                   and not str(m["id"]).startswith("~")
+                   and "text" in ((m.get("architecture") or {}).get("output_modalities") or [])
+                   and not (m.get("expiration_date") and str(m["expiration_date"]) < jetzt)]
+            ids.sort(key=lambda i: (not i.startswith("google/gemma"), i))
+            if ids:
+                TXServer._OR_GRATIS = (time.time(), ids)
+                TXServer._OR_ALLE = {str(m.get("id")) for m in daten if isinstance(m, dict)}
+                return ids
+        except Exception as e:
+            log.warning("OpenRouter-Modellliste nicht geladen: %s", e)
+        return liste
+
+    async def handle_admin_replay_anbieter(self, request):
+        """GET: weitere Anbieter fuer das Modell-Dropdown des Nachspielens
+        (nur solche mit hinterlegtem API-Schluessel), je mit dem eingestellten
+        Modell zuerst."""
+        _, err = await self._require_admin(request)
+        if err:
+            return err
+        bot = self._bot_cfg()
+        out = []
+        for a in ("grok", "openrouter", "openai", "anthropic"):
+            if not (bot.get(self._KETTE_SCHLUESSEL[a]) or "").strip():
+                continue
+            aktuell = self._kette_modell(bot, a)
+            vorschlaege = self._REPLAY_VORSCHLAEGE[a]
+            if a == "openrouter":
+                vorschlaege = await self._openrouter_gratis() or vorschlaege
+            modelle = [aktuell] + [m for m in vorschlaege if m != aktuell]
+            out.append({"id": a, "name": self._KETTE_NAME[a]
+                        + (" – kostet API-Guthaben" if a == "anthropic" else ""),
+                        "models": [m for m in modelle if m]})
+        return web.json_response({"anbieter": out})
     # Fest, weil im Gratis-Zugang nur diese Chat-Modelle Anfragen erlauben
     _MISTRAL_REPLAY_MODELLE = ("ministral-14b-latest", "ministral-14b-latest", "ministral-8b-latest")
 
@@ -13682,7 +13880,7 @@ class TXServer:
         bot = dict(self._bot_cfg())
         # Anbieter waehlbar (2026-09-17): vorher konnte nur das Ollama-Modell
         # getauscht werden, obwohl Gemini konfiguriert ist und antwortet.
-        if provider in ("ollama", "gemini", "mistral", "ollama_cloud"):
+        if provider in self._REPLAY_ANBIETER:
             bot["provider"] = provider
         if model:
             bot[self._REPLAY_MODELL_FELD.get(bot.get("provider") or "ollama", "ollama_model")] = model
@@ -16510,6 +16708,7 @@ class TXServer:
         app.router.add_get ("/api/admin/crosslink", self.handle_admin_crosslink)
         app.router.add_post("/api/admin/crosslink", self.handle_admin_crosslink)
         app.router.add_get ("/api/admin/gemini-models", self.handle_admin_gemini_models)
+        app.router.add_get ("/api/admin/replay-anbieter", self.handle_admin_replay_anbieter)
         app.router.add_get ("/api/admin/mistral-models", self.handle_admin_mistral_models)
 
         return app

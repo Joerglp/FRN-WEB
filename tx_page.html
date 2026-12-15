@@ -7148,6 +7148,7 @@ async function loadDebugModelList() {
 let gemModels = [];
 let misModels = [];
 let cloudModels = [];
+let weitereAnb = [];
 // Auch die Gemini-Modelle anbieten (2026-09-17): der Replay konnte vorher nur
 // Ollama-Modelle tauschen, obwohl Gemini konfiguriert ist und antwortet.
 // Gemini-Einträge tragen im Wert das Präfix "gemini:".
@@ -7167,6 +7168,13 @@ async function loadReplayModelLists() {
       if (r.ok && !d.error) { misModels = d.models || []; cloudModels = d.cloud || []; }
     } catch(e) { /* Mistral optional */ }
   }
+  if (!weitereAnb.length) {
+    try {
+      const r = await adminFetch("/api/admin/replay-anbieter");
+      const d = await r.json();
+      if (r.ok) weitereAnb = d.anbieter || [];
+    } catch(e) { /* optional */ }
+  }
   document.querySelectorAll(".dbg-replay-model, .rb-model").forEach(fillDebugModelSelect);
 }
 function dbgModelOptions() {
@@ -7184,10 +7192,14 @@ function dbgModelOptions() {
   if (cloudModels.length)
     html += '<optgroup label="Ollama Cloud (USA)">' +
       cloudModels.map(m => `<option value="cloud:${esc(m)}">${esc(m)}</option>`).join("") + "</optgroup>";
+  weitereAnb.forEach(an => {
+    html += `<optgroup label="${esc(an.name)}">` +
+      an.models.map(m => `<option value="${esc(an.id)}:${esc(m)}">${esc(m)}</option>`).join("") + "</optgroup>";
+  });
   return html;
 }
 function fillDebugModelSelect(sel) {
-  if (dbgModels.length || gemModels.length || misModels.length || cloudModels.length) sel.innerHTML = dbgModelOptions();
+  if (dbgModels.length || gemModels.length || misModels.length || cloudModels.length || weitereAnb.length) sel.innerHTML = dbgModelOptions();
 }
 // Auswahlwert -> {provider, model}
 function replayAuswahl(wert) {
@@ -7195,6 +7207,8 @@ function replayAuswahl(wert) {
   if (v.startsWith("gemini:"))  return { provider: "gemini",  model: v.slice(7) };
   if (v.startsWith("mistral:")) return { provider: "mistral", model: v.slice(8) };
   if (v.startsWith("cloud:"))   return { provider: "ollama_cloud", model: v.slice(6) };
+  for (const p of ["grok", "openrouter", "openai", "anthropic"])
+    if (v.startsWith(p + ":")) return { provider: p, model: v.slice(p.length + 1) };
   return { provider: v ? "ollama" : "", model: v };
 }
 async function replayTrace(room, ts, btn) {
