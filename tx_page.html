@@ -6406,6 +6406,7 @@ async function kiLaden(d) {
     }
     kiDaten = d;
     kiZeitenLaden();
+    loadReplayModelLists().then(() => { if (typeof kiKetteZeigen === 'function') kiKetteZeigen(); });
     if (d.antwort_kette) {
       kiKetteAnb = d.antwort_kette.anbieter;
       kiKette = d.antwort_kette.stufen.map(x => ({...x}));
@@ -6518,8 +6519,7 @@ function kiKetteZeigen() {
       <b style="text-align:center">${i + 1}</b>
       <select onchange="kiKetteAendern(${i},'anbieter',this.value)">${kiKetteAnb.map(a =>
         `<option value="${a.id}"${a.id === st.anbieter ? " selected" : ""}>${esc(a.name)}${a.bereit ? "" : " (kein Schlüssel)"}</option>`).join("")}</select>
-      <input type="text" value="${esc(st.modell || "")}" placeholder="${esc((kiKetteAnb.find(x => x.id === st.anbieter) || {}).standard || "Modell")}"
-             onchange="kiKetteAendern(${i},'modell',this.value)" autocomplete="off">
+      ${kiModellFeld(i, st)}
       <label class="adm-hint" style="margin:0;white-space:nowrap">wartet höchstens <input type="number" value="${st.nach_s || 0}" min="0" max="180"
              style="width:60px" onchange="kiKetteAendern(${i},'nach_s',this.value)"> s</label>
       <span style="white-space:nowrap">
@@ -6531,11 +6531,40 @@ function kiKetteZeigen() {
       <div id="ki-kt-${i}" class="adm-hint" style="grid-column:2 / -1;margin:0"></div>
     </div>`).join("");
 }
+// Modellauswahl je Stufe: Dropdown mit den Modellen des Anbieters (Listen wie beim
+// Nachspielen), dazu "anderes Modell ..." fuer freie Eingabe. Ohne Liste: Textfeld.
+let kiKetteEigen = {};
+function kiModelleVon(an) {
+  if (an === "ollama") return dbgModels.map(m => m.name);
+  if (an === "gemini") return gemModels;
+  if (an === "mistral") return misModels;
+  if (an === "ollama_cloud") return cloudModels;
+  return ((weitereAnb.find(x => x.id === an) || {}).models) || [];
+}
+function kiModellFeld(i, st) {
+  const std = (kiKetteAnb.find(x => x.id === st.anbieter) || {}).standard || "";
+  const liste = kiModelleVon(st.anbieter);
+  if (!liste.length || kiKetteEigen[i]) {
+    return `<span style="display:flex;gap:4px"><input type="text" style="flex:1" value="${esc(st.modell || "")}" placeholder="${esc(std || "Modell")}"
+             onchange="kiKetteAendern(${i},'modell',this.value)" autocomplete="off">` +
+      (liste.length ? `<button type="button" class="btn-save" style="padding:3px 8px" title="Liste" onclick="kiKetteEigen[${i}]=false;kiKetteZeigen()">▾</button>` : "") + "</span>";
+  }
+  const aktuell = st.modell || "";
+  let opt = `<option value=""${aktuell ? "" : " selected"}>Standard${std ? " (" + esc(std) + ")" : ""}</option>`;
+  const alle = liste.includes(aktuell) || !aktuell ? liste : [aktuell, ...liste];
+  opt += alle.map(m => `<option value="${esc(m)}"${m === aktuell ? " selected" : ""}>${esc(m)}${liste.includes(m) ? "" : " (eingestellt)"}</option>`).join("");
+  opt += '<option value="__eigen__">✎ anderes Modell …</option>';
+  return `<select onchange="kiModellWahl(${i},this.value)">${opt}</select>`;
+}
+function kiModellWahl(i, wert) {
+  if (wert === "__eigen__") { kiKetteEigen[i] = true; kiKetteZeigen(); return; }
+  kiKetteAendern(i, "modell", wert);
+}
 function kiKetteAendern(i, feld, wert) {
   if (feld === "nach_s") wert = Number(wert || 0);
   else wert = String(wert).trim();
   kiKette[i][feld] = wert;
-  if (feld === "anbieter") { kiKette[i].modell = (kiKetteAnb.find(x => x.id === wert) || {}).standard || ""; kiKetteZeigen(); }
+  if (feld === "anbieter") { kiKetteEigen[i] = false; kiKette[i].modell = (kiKetteAnb.find(x => x.id === wert) || {}).standard || ""; kiKetteZeigen(); }
   document.getElementById("ki-kette-st").textContent = "geändert, noch nicht gespeichert";
 }
 function kiKetteBewegen(i, d) {

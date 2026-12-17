@@ -4125,7 +4125,7 @@ class TXServer:
                     await asyncio.sleep(30)
                     continue
                 basis = (t.get("api_url") or "https://api.telegram.org").rstrip("/")
-                params = {"timeout": 25, "allowed_updates": '["message"]'}
+                params = {"timeout": 25, "allowed_updates": '["message","callback_query"]'}
                 if erstes:
                     params.update({"offset": -1, "timeout": 0})   # Altbestand verwerfen
                 elif offset is not None:
@@ -4220,7 +4220,38 @@ class TXServer:
         _setzen(self.cfg.setdefault("voice", {}))
         return self._voice_auf_platte(_setzen)
 
+    async def _tg_taste(self, sess, t: dict, cq: dict):
+        """Tastendruck unter der OpenRouter-Meldung ("orm:<Nr>")."""
+        basis = (t.get("api_url") or "https://api.telegram.org").rstrip("/")
+        chat = str(((cq.get("message") or {}).get("chat") or {}).get("id", ""))
+        if chat != str(t.get("chat_id")):
+            log.warning("Telegram-Steuerung: Tastendruck aus fremdem Chat ignoriert")
+            return
+        antwort = ""
+        m = re.fullmatch(r"orm:(\d+)", str(cq.get("data") or ""))
+        w = getattr(self, "_or_wahl", None)
+        if not m or not w or int(m.group(1)) >= len(w["liste"]):
+            antwort = "⚠️ Die Auswahl ist veraltet."
+        else:
+            neu = w["liste"][int(m.group(1))]
+            fehler = self._or_modell_setzen(w["alt"], neu)
+            if fehler:
+                antwort = f"⚠️ Nicht gespeichert: {fehler}"
+            else:
+                log.info("OpenRouter-Modell per Telegram: %s -> %s", w["alt"], neu)
+                self.__dict__.setdefault("_or_gemeldet", {}).pop(w["alt"], None)
+                self._or_wahl = None
+                antwort = f"✅ OpenRouter-Modell ist jetzt {neu}"
+        try:
+            await sess.post(f"{basis}/bot{t['token']}/answerCallbackQuery",
+                            json={"callback_query_id": cq.get("id")})
+        except Exception as e:
+            log.warning("Telegram answerCallbackQuery: %s", type(e).__name__)
+        await self._tg_senden(sess, t, antwort)
+
     async def _tg_update(self, sess, t: dict, u: dict):
+        if u.get("callback_query"):
+            return await self._tg_taste(sess, t, u["callback_query"])
         msg = u.get("message") or {}
         chat = str((msg.get("chat") or {}).get("id", ""))
         if chat != str(t.get("chat_id")):
@@ -14054,7 +14085,68 @@ class TXServer:
         ersatz = next((m for m in liste if m.split("/", 1)[0] == hersteller), liste[0])
         log.warning("KI-Funker: OpenRouter-Modell %s gibt es nicht mehr -- nehme %s "
                     "(bitte in der Konfiguration ersetzen)", model, ersatz)
+        try:
+            asyncio.create_task(self._or_fehlt_melden(model, ersatz, liste))
+        except Exception as e:
+            log.warning("OpenRouter-Meldung nicht gestartet: %s", e)
         return ersatz
+
+    async def _or_fehlt_melden(self, alt: str, ersatz: str, liste: list):
+        """Telegram: das eingestellte OpenRouter-Modell gibt es nicht mehr; die
+        aktuellen Gratis-Modelle kommen als Tasten, ein Druck stellt um (17.12.).
+        Je fehlendem Modell hoechstens alle 6 Stunden. Tasten nur, wenn die
+        Telegram-Steuerung an ist (sonst wuerde niemand den Druck auswerten)."""
+        c = (self.cfg.get("voice") or {}).get("benachrichtigung") or {}
+        tg = c.get("telegram") or {}
+        if not c.get("enabled") or not tg.get("enabled") or not tg.get("token") or not tg.get("chat_id"):
+            return
+        if "stoerung" not in (c.get("bei") or ["aus", "an", "stoerung", "behoben"]):
+            return
+        gemeldet = self.__dict__.setdefault("_or_gemeldet", {})
+        if time.time() - gemeldet.get(alt, 0) < 6 * 3600:
+            return
+        gemeldet[alt] = time.time()
+        wahl = [m for m in liste if m != ersatz][:7]
+        wahl = [ersatz] + wahl if ersatz else wahl
+        self._or_wahl = {"alt": alt, "liste": wahl, "ts": time.time()}
+        text = (f"⚠️ OpenRouter: das Modell {alt} gibt es nicht mehr. "
+                f"Bis zur Umstellung nimmt der KI-Funker {ersatz}.")
+        body = {"chat_id": tg["chat_id"], "text": text}
+        if self._tg_konfig() and wahl:
+            body["text"] += "\n\nNeues Modell wählen:"
+            body["reply_markup"] = {"inline_keyboard":
+                                    [[{"text": m, "callback_data": f"orm:{i}"}] for i, m in enumerate(wahl)]}
+        basis = (tg.get("api_url") or "https://api.telegram.org").rstrip("/")
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as sess:
+                async with sess.post(f"{basis}/bot{tg['token']}/sendMessage", json=body) as r:
+                    if r.status != 200:
+                        log.warning("OpenRouter-Meldung Telegram: HTTP %s", r.status)
+                    else:
+                        log.info("OpenRouter-Meldung Telegram gesendet (%s fehlt)", alt)
+        except Exception as e:
+            log.warning("OpenRouter-Meldung Telegram fehlgeschlagen: %s", type(e).__name__)
+
+    def _or_modell_setzen(self, alt: str, neu: str) -> str:
+        """Ersetzt das OpenRouter-Modell `alt` durch `neu` (voice.bot und weitere
+        Funker: openrouter_model und Ketten-Stufen). Ist `alt` nirgends eingetragen,
+        wird openrouter_model des Hauptfunkers gesetzt. Fehlertext oder ""."""
+        def _setzen(voice: dict) -> None:
+            ziele = [voice.setdefault("bot", {})] + [b for b in voice.get("bots_weitere") or []
+                                                    if isinstance(b, dict)]
+            getroffen = False
+            for z in ziele:
+                if z.get("openrouter_model") == alt:
+                    z["openrouter_model"] = neu
+                    getroffen = True
+                for st in z.get("kette") or []:
+                    if isinstance(st, dict) and st.get("anbieter") == "openrouter" and st.get("modell") == alt:
+                        st["modell"] = neu
+                        getroffen = True
+            if not getroffen:
+                ziele[0]["openrouter_model"] = neu
+        _setzen(self.cfg.setdefault("voice", {}))
+        return self._voice_auf_platte(_setzen)
 
     async def _openrouter_gratis(self) -> list:
         """Aktuelle Gratis-Textmodelle von OpenRouter (die Liste wechselt oft;
