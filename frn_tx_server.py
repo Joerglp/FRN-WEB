@@ -4360,6 +4360,82 @@ class TXServer:
         except Exception as e:
             log.warning("KI-Funker enabled-Persistenz fehlgeschlagen: %s", e)
 
+    # ── Rueckfrage beim kurzen "aus" (19.12.) ──────────────────────────
+    # "aus" steckt in vielen Alltagssaetzen ("wie schaut's aus, Robert?"
+    # schaltete Robert am 19.12. neun Stunden ab). Faellt nur das kurze Wort,
+    # fragt der Funker nach und schaltet erst bei "ja" ab. Eindeutige Woerter
+    # (Sendepause, Ruhe, Stop) schalten sofort. Abschaltbar mit
+    # voice.bot.control.rueckfrage_aus = false.
+    _AUS_JA_RE = re.compile(r"^\W*(ja|jo|jawohl|genau|richtig|bitte|mach|aus|sendepause|ruhe)\b")
+    _AUS_NEIN_RE = re.compile(r"\b(nein|nee|nö|noe|nicht|bleib|weiter)\b")
+    _AUS_RUECKFRAGE_S = 60
+
+    def _aus_nur_kurz(self, bot: dict, name: str, low: str) -> bool:
+        """True, wenn der Aus-Befehl nur am kurzen Wort ("aus") haengt."""
+        ctl = bot.get("control") or {}
+        if not ctl.get("rueckfrage_aus", True):
+            return False
+        lang = [w for w in ctl.get("off", []) if (w or "").strip().lower() not in self._BOT_CMD_TIGHT_GAP]
+        return self._bot_command(dict(bot, control=dict(ctl, off=lang)), name, low) is None
+
+    async def _aus_rueckfrage_senden(self, room: "FRNTXRoom", room_name: str, bot: dict):
+        key = (_BOT_KONTEXT.get(), room_name)
+        name = bot.get("name") or "Robert"
+        txt = ((bot.get("control") or {}).get("reply_rueckfrage")
+               or f"Soll ich mich rausnehmen? Dann sag: ja, {name}.")
+        ok = await self._bot_quittung_senden(room, room_name, bot, txt)
+        rk = self.__dict__.setdefault("_aus_rueckfrage", {})
+        if ok:
+            rk[key] = (time.time() + self._AUS_RUECKFRAGE_S, time.time())
+            log.info("[%s] %s: Aus-Befehl? -- Rückfrage gesendet", room_name, name)
+        else:
+            rk.pop(key, None)
+
+    def _aus_rueckfrage_pruefen(self, room: "FRNTXRoom", room_name: str, ts: float, low: str) -> bool:
+        """Antwort auf eine offene Rueckfrage. True = Spruch ist damit erledigt."""
+        rk = self.__dict__.get("_aus_rueckfrage") or {}
+        for key in [k for k in rk if k[1] == room_name]:
+            bis, ab = rk[key]
+            if time.time() > bis:
+                rk.pop(key, None)
+                continue
+            if ts < ab - 1.0:              # Spruch von vor der Rueckfrage
+                continue
+            rk.pop(key, None)
+            bid = key[0]
+            tok = self._bot_im(bid)
+            try:
+                bot = self._bot_cfg(room_name)
+                if self._AUS_JA_RE.search(low) and not self._AUS_NEIN_RE.search(low):
+                    log.info("[%s] Rückfrage bestätigt -- %s schaltet ab", room_name, bot.get("name") or "Robert")
+                    self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
+                                          detail="Sprachsteuerung: aus (bestätigt)", final=True)
+                    asyncio.create_task(self._bot_apply_command(room, room_name, bot, "off"))
+                    return True
+                log.info("[%s] Rückfrage nicht bestätigt -- %s bleibt an", room_name, bot.get("name") or "Robert")
+            finally:
+                _BOT_KONTEXT.reset(tok)
+        return False
+
+    async def _bot_quittung_senden(self, room: "FRNTXRoom", room_name: str,
+                                   bot: dict, txt: str) -> bool:
+        """Kurzen Satz sprechen und als eigene Sendung verbuchen (Echo-Schutz)."""
+        try:
+            t0 = time.time()
+            ok = await self._auto_send_voice(room, txt, bot.get("speaker") or "default")
+            t1 = time.time()
+            if ok:
+                wer = bot.get("name") or "Robert"
+                self._bot_tx_merken(room_name, t0, t1, txt, wer)
+                self._hist_insert(self._room_hist.setdefault(room_name, []),
+                                  (t1, f"{wer} (du)", txt),
+                                  max(4, int(bot.get("history_len", 10))) + 2 * self._PROMPT_BLOCK)
+                self._bot_state_merken()
+            return bool(ok)
+        except Exception as e:
+            log.warning("[%s] Quittung: %s", room_name, e)
+            return False
+
     async def _bot_apply_command(self, room: "FRNTXRoom", room_name: str,
                                  bot: dict, cmd: str):
         """Schaltet den Bot per Funkbefehl und quittiert per Stimme."""
@@ -4632,6 +4708,8 @@ class TXServer:
             self._bot_state_merken()
         if own:
             return   # eigenes Echo -- keine Spur, das ist kein "gehoerter" Funkspruch
+        if self._aus_rueckfrage_pruefen(room, room_name, ts, low):
+            return
         self._mitschreiber_pruefen(room_name, ts, text, bot)
         self._begruessung_pruefen(room, room_name, ts, bot)
         self._nachrichten_pruefen(room, room_name, callsign, text, ts, bot)
@@ -4706,6 +4784,13 @@ class TXServer:
         # Sprachsteuerung: greift AUCH bei deaktiviertem Bot (sonst kein Wecken).
         # No-Op (schon im Zielzustand) fällt durch zur normalen Antwort-Logik.
         cmd = self._bot_command(bot, name, low)
+        if cmd == "off" and bot.get("enabled") and self._aus_nur_kurz(bot, name, low):
+            self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
+                                  detail="Sprachsteuerung: aus? -- Rückfrage", final=True)
+            self.__dict__.setdefault("_aus_rueckfrage", {})[(_BOT_KONTEXT.get(), room_name)] = \
+                (time.time() + 600, ts)          # bis die Rueckfrage gesendet ist
+            asyncio.create_task(self._aus_rueckfrage_senden(room, room_name, bot))
+            return
         if cmd == "off" and bot.get("enabled"):
             self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
                                   detail="Sprachsteuerung: aus", final=True)
