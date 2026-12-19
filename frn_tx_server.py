@@ -5758,6 +5758,33 @@ class TXServer:
             bisect.insort(rest, (trigger_ts - 0.01 * (n - i), own_tag, x), key=lambda e: e[0])
         return rest, n
 
+    _NACHFRAGE_RE = re.compile(r"\b(?:du|dir|dich|dein\w*|weißt|weisst|kannst|hast|bist)\b|\?\s*$|"
+                               r"\bich\s+hatte?\s+(?:dich\s+)?gefragt\b", re.I)
+    _NACHFRAGE_S = 150
+
+    def _direkte_nachfrage(self, hist: list, trigger_ts: float | None, bot: dict) -> bool:
+        """Spruch folgt direkt (ohne anderen Sprecher dazwischen) auf eine eigene
+        Antwort dieses Bots, ist eine Frage oder spricht ihn mit du an und nennt
+        keinen anderen bekannten Namen."""
+        if trigger_ts is None:
+            return False
+        i = next((k for k, (t, w, _x) in enumerate(hist)
+                  if abs(t - trigger_ts) < 0.5 and not w.endswith(" (du)")), None)
+        if not i:
+            return False
+        t, _w, x = hist[i]
+        tv, wv, _xv = hist[i - 1]
+        name = bot.get("name") or "Robert"
+        if not (wv.endswith(" (du)") and wv[:-5].strip().lower() == name.lower()):
+            return False
+        if t - tv > self._NACHFRAGE_S or len((x or "").split()) < 3:
+            return False
+        if not self._NACHFRAGE_RE.search(x or ""):
+            return False
+        andere = [n for n in self._bekannte_namen(bot) + self._bot_namen_alle()
+                  if n and n.lower() != name.lower()]
+        return not any(re.search(rf"\b{re.escape(n.lower())}\b", x.lower()) for n in andere)
+
     async def _bot_reply(self, room: "FRNTXRoom", room_name: str, bot: dict,
                          search_query: str = "", trigger_ts: float | None = None,
                          zusatz: str = "", nachlegen: bool = False, vorrang: bool = False,
@@ -5875,7 +5902,15 @@ class TXServer:
                 _ruf_text = next((x for t, w, x in hist
                                   if trigger_ts is not None and abs(t - trigger_ts) < 0.5
                                   and not w.endswith(" (du)")), "")
-                if (vorrang and not nachlegen and not duett_andere
+                _anschluss = (not vorrang and not nachlegen and not duett_andere
+                              and self._direkte_nachfrage(hist, trigger_ts, bot))
+                if _anschluss:
+                    # Direkte Nachfrage ohne Namen, gleich nach der eigenen Antwort
+                    # (19.12. 19:55/19:57: "Weisst du, wie die rote Karte zustande
+                    # kam?" -- Gemini sagte zweimal SKIP)
+                    log.info("[%s] KI-Funker: direkte Nachfrage auf eigene Antwort, Modell sagte SKIP "
+                             "-- zweiter Versuch", room_name)
+                if _anschluss or (vorrang and not nachlegen and not duett_andere
                         and self._klare_ansprache(
                             _ruf_text, list(bot.get("trigger") or []) + [bot.get("name") or "Robert"])):
                     # Beim Namen gerufen, das Modell sagt trotzdem SKIP (30.11. 04:58:
@@ -5890,7 +5925,9 @@ class TXServer:
                         bot, hist, search_query=search_query, room_name=room_name,
                         trace_ts=heard_ts,
                         zusatz=((zusatz + "\n") if zusatz else "") +
-                               "Du wurdest gerade direkt mit Namen angesprochen. Antworte kurz und "
+                               ("Der letzte Spruch ist eine Nachfrage an dich zu deiner letzten Antwort. "
+                                if _anschluss else "Du wurdest gerade direkt mit Namen angesprochen. ") +
+                               "Antworte kurz und "
                                "locker auf den letzten Spruch, antworte nicht mit SKIP. Bei persoenlichen "
                                "Fragen reicht eine kurze, harmlose Antwort, ohne etwas zu erfinden.")
                     if _tok2 is not None:
