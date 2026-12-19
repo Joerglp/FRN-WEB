@@ -3896,6 +3896,11 @@ class TXServer:
                 or self._namensruf(low, [(name or "robert").lower()]) == "erwaehnt":
             return None
 
+        # "wie schaut's aus, Robert?", "wie sieht das aus" = aussehen, kein Befehl
+        # (19.12. 04:40: Gottfrieds Frage schaltete Robert den ganzen Morgen ab)
+        low = re.sub(r"\b(?:sieht|schaut|sehen|schauen|seht|sah)\w*(?:'s|s)?(?:\s+\w+){0,3}?\s+aus\b",
+                     " ", low)
+
         def _hit(words) -> bool:
             for w in words:
                 w_raw = (w or "").strip().lower()
