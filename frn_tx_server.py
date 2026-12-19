@@ -1338,6 +1338,8 @@ class TXServer:
                 entry["password_hash"] = u["password_hash"]
             if u.get("voice"):
                 entry["voice"] = u["voice"]
+            if u.get("sprecher"):
+                entry["sprecher"] = str(u["sprecher"]).strip()
             # E-Mail-Adressen case-insensitiv behandeln (sonst Duplikate Jkuphal/jkuphal)
             self.users[u["username"].lower()] = entry
         log.info("Loaded %d users", len(self.users))
@@ -2861,6 +2863,35 @@ class TXServer:
         for alt in [k for k in self._bot_tx_wer if k < t0 - 7200]:
             del self._bot_tx_wer[alt]
 
+    def _web_sprecher(self, info: dict) -> str:
+        """Name fuer Sendungen ueber die Web-Sendetaste: Feld "sprecher" des
+        Web-Benutzers, sonst sein Rufzeichen, wenn es einer Stimmprobe
+        entspricht (Joerg/Jörg), sonst das Rufzeichen."""
+        u = self.users.get((info.get("user") or "").lower()) or {}
+        if u.get("sprecher"):
+            return u["sprecher"]
+        cs = (info.get("callsign") or "").strip()
+        for n in (getattr(self, "_speaker_enrollments", None) or {}):
+            if self._namen_norm(n) == self._namen_norm(cs):
+                return n
+        return cs
+
+    def _web_tx_merken(self, room: str, t0: float, t1: float, name: str) -> None:
+        if not name or t1 - t0 < 0.3:
+            return
+        fenster = self.__dict__.setdefault("_web_tx", {}).setdefault(room, [])
+        fenster.append((t0, t1, name))
+        del fenster[:-10]
+
+    def _web_tx_sprecher(self, room: str, ts: float, dur: float) -> str:
+        """Liegt die Aufnahme ueberwiegend (80 %) in einer Web-Sendung? -> Name."""
+        ende = ts + max(dur, 0.1)
+        for t0, t1, name in (self.__dict__.get("_web_tx") or {}).get(room, []):
+            ueber = min(ende, t1 + 1.5) - max(ts, t0 - 0.5)
+            if ueber >= 0.8 * (ende - ts):
+                return name
+        return ""
+
     def _bot_sender_name(self, t0: float) -> str:
         return self._bot_tx_wer.get(t0) or (self.cfg.get("voice", {}).get("bot", {}).get("name") or "Robert")
 
@@ -3718,6 +3749,11 @@ class TXServer:
                     (self._bot_cfg().get("name") or "Robert")
                 self.debug_trace_sprecher(room, ts, _bn, "bot")
                 return _bn
+        if not callsign and quelle != "@gateway" and wav_path:
+            _wn = self._web_tx_sprecher(room, ts, self._wav_duration_s(wav_path))
+            if _wn:
+                self.debug_trace_sprecher(room, ts, _wn, "erkannt", "Web-Sendetaste")
+                return _wn
         if not callsign and wav_path and self._speaker_id_cfg().get("enabled"):
             _t0 = time.time()
             try:
@@ -16698,6 +16734,20 @@ class TXServer:
         await ws.prepare(request)
         callsign = info["callsign"]
         log.info("WS connected: user=%s room=%s", info["user"], mount)
+        # Sendefenster der Web-Sendung (19.12.): Archiv und Roberts Verlauf
+        # bekommen den Namen des Web-Senders statt der Stimmerkennung (XTTS-Klon)
+        web_sprecher = self._web_sprecher(info)
+        web_t0: float | None = None
+
+        def _web_start():
+            nonlocal web_t0
+            web_t0 = time.time()
+
+        def _web_ende():
+            nonlocal web_t0
+            if web_t0 is not None:
+                self._web_tx_merken(room.name, web_t0, time.time(), web_sprecher)
+                web_t0 = None
 
         in_tx        = False
         waiting_tx   = False          # TX beantragt, Genehmigung ausstehend
@@ -16766,6 +16816,7 @@ class TXServer:
 
                                 if ok:
                                     in_tx = True
+                                    _web_start()
                                     for chunk in pre_buf:
                                         await tx_conn.send_pcm(chunk)
                                     pre_buf = []
@@ -16774,6 +16825,7 @@ class TXServer:
                                     except Exception:
                                         # WS already closed — release TX immediately
                                         await tx_conn.end_tx()
+                                        _web_ende()
                                         in_tx = False
                                 elif not asyncio.current_task().cancelled():
                                     pre_buf = []
@@ -16798,6 +16850,7 @@ class TXServer:
                             _tx_approval_task = None
                         if in_tx:
                             await tx_conn.end_tx()
+                            _web_ende()
                             in_tx = False
                         if was_active:
                             await ws.send_json({"type": "tx_stopped"})
@@ -16852,6 +16905,7 @@ class TXServer:
 
                                 if ok:
                                     in_tx = True
+                                    _web_start()
                                     await ws.send_json({"type": "tx_active", "beep": True})
                                     try:
                                         pcm = await self._get_clip_pcm(clip_id, ct, cl)
@@ -16865,6 +16919,7 @@ class TXServer:
                                     finally:
                                         if in_tx:
                                             await tx_conn.end_tx()
+                                            _web_ende()
                                             in_tx = False
                                     if not asyncio.current_task().cancelled():
                                         await ws.send_json({"type": "tx_stopped"})
@@ -16956,6 +17011,7 @@ class TXServer:
 
                                 if ok:
                                     in_tx = True
+                                    _web_start()
                                     await ws.send_json({"type": "tx_active", "beep": True})
                                     try:
                                         for i in range(0, len(pcm), PCM_PACKET_BYTES):
@@ -16968,6 +17024,7 @@ class TXServer:
                                     finally:
                                         if in_tx:
                                             await tx_conn.end_tx()
+                                            _web_ende()
                                             in_tx = False
                                     if not asyncio.current_task().cancelled():
                                         await ws.send_json({"type": "tx_stopped"})
@@ -17029,6 +17086,7 @@ class TXServer:
             if in_tx or waiting_tx:
                 try:
                     await tx_conn.end_tx()
+                    _web_ende()
                 except Exception:
                     pass
             # user_tx_conn bleibt am Leben (in self._user_tx_conns) für nächsten PTT-Druck
