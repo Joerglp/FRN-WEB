@@ -2344,8 +2344,9 @@ class TXServer:
             "Nur die Antwort selbst, keine Anführungszeichen, keine Erklärungen."
         )
         body = {"model": model, "prompt": prompt, "stream": False,
-                "keep_alive": 0,
                 "options": {"num_predict": 60, "temperature": 0.7}}
+        # kein keep_alive: der llama.cpp-Router der GPU-Box lehnt keep_alive=0
+        # mit HTTP 400 ab (18.12.: jeder Vorschlag scheiterte)
         hdrs = self._ollama_headers(ar.get("ollama_token"))
         try:
             timeout = aiohttp.ClientTimeout(total=60)
@@ -6145,10 +6146,21 @@ class TXServer:
         hit = self._fussball_cache.get(pfad)
         if hit and time.time() - hit[0] < 600:
             return hit[1]
-        async with sess.get(f"https://api.openligadb.de/{pfad}") as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"OpenLigaDB HTTP {resp.status}")
-            d = await resp.json(content_type=None)
+        # 19.12.: je Abruf hoechstens 4 s; klemmt OpenLigaDB, gilt der letzte
+        # Stand (bis 6 h alt). Vorher wartete Roberts Antwort 9,5 s und bekam
+        # dann gar keine Fussballdaten (18.12. 21:23, 17.12. 20:24).
+        try:
+            async with sess.get(f"https://api.openligadb.de/{pfad}",
+                                timeout=aiohttp.ClientTimeout(total=4)) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"OpenLigaDB HTTP {resp.status}")
+                d = await resp.json(content_type=None)
+        except Exception as e:
+            if hit and time.time() - hit[0] < 6 * 3600:
+                log.warning("OpenLigaDB %s: %r -- nehme Stand von vor %d min",
+                            pfad, e, (time.time() - hit[0]) / 60)
+                return hit[1]
+            raise
         self._fussball_cache[pfad] = (time.time(), d)
         return d
 
@@ -9177,38 +9189,90 @@ class TXServer:
         (Begruessung/Mitschreiber)."""
         stufen = self._kette_stufen(bot)
         grund = ""
-        for i, s in enumerate(stufen):
-            feld = self._KETTE_FELD[s["anbieter"]]
-            b = dict(bot_ollama if (s["anbieter"] == "ollama" and bot_ollama is not None) else bot)
-            if s["modell"]:
-                b[feld] = s["modell"]
-            if i and room_name and trace_ts is not None:     # Fehler der Vorstufe ist ueberbrueckt
-                self._debug_trace_get(room_name, trace_ts).pop("llm_fehler", None)
-            grenze = 0.0 if (ohne_limit or i == len(stufen) - 1) else s["nach_s"]
-            t1 = time.time()
-            aufruf = s["fn"](b, system, messages, room_name, trace_ts)
+        # 19.12.: Eine Stufe, die ihre Wartezeit ueberschreitet, wird NICHT mehr
+        # abgebrochen, sie rechnet weiter, waehrend die naechste startet. Es gilt
+        # die erste brauchbare Antwort. Vorher: Gemini 3 s abgebrochen, GPU-Box
+        # 3 s abgebrochen, OpenRouter 429 -> Robert schwieg (18.12. 21:21),
+        # obwohl Gemini eine halbe Sekunde spaeter fertig gewesen waere.
+        laufend: dict = {}          # task -> (index, stufe, startzeit)
+
+        def _ende(task) -> str:
+            i, st, t1 = laufend.pop(task)
             try:
-                raw = await (asyncio.wait_for(aufruf, grenze) if grenze > 0 else aufruf)
-                fehl = "Fehler oder leere Antwort"
-            except asyncio.TimeoutError:
-                raw, fehl = "", f"länger als {grenze:.0f} s"
+                raw = task.result() or ""
+            except asyncio.CancelledError:
+                raw = ""
+            except Exception as e:
+                log.warning("KI-Funker: %s Fehler: %s", st["name"], e)
+                raw = ""
             dt = time.time() - t1
-            self._llm_zeit_merken(s["anbieter"], s["modell"], dt, bool(raw), fehl if not raw else "")
+            self._llm_zeit_merken(st["anbieter"], st["modell"], dt, bool(raw),
+                                  "" if raw else "Fehler oder leere Antwort")
             if i:
-                self._ausweich_letzt = (time.time(), f"{grund} -> {s['name']}", round(dt, 1), bool(raw))
+                self._ausweich_letzt = (time.time(), f"{grund} -> {st['name']}", round(dt, 1), bool(raw))
                 if room_name and trace_ts is not None:
                     self.debug_trace_step(room_name, trace_ts, "Ausweich-Modell",
                                           "ok" if raw else "error", dt,
-                                          f"{grund} -- {s['name']} {s['modell']}"
+                                          f"{grund} -- {st['name']} {st['modell']}"
                                           + ("" if raw else ": keine Antwort"))
             if raw:
-                self._stoerung_pruefen("kette", True, "", "✅ Antwort-Kette: antwortet wieder", schwelle=3)
                 if i:
                     log.warning("KI-Funker: Stufe %d (%s) antwortet nach %s (%.1fs)",
-                                i + 1, s["name"], grund, dt)
-                return raw
-            log.warning("KI-Funker: %s %s -- nächste Stufe", s["name"], fehl)
-            grund = f"{s['name']}: {fehl}"
+                                i + 1, st["name"], grund, dt)
+            else:
+                log.warning("KI-Funker: %s Fehler oder leere Antwort (%.1fs)", st["name"], dt)
+            return raw
+
+        def _aufraeumen():
+            for t in list(laufend):
+                t.cancel()
+            laufend.clear()
+
+        try:
+            for i, s in enumerate(stufen):
+                feld = self._KETTE_FELD[s["anbieter"]]
+                b = dict(bot_ollama if (s["anbieter"] == "ollama" and bot_ollama is not None) else bot)
+                if s["modell"]:
+                    b[feld] = s["modell"]
+                if i and room_name and trace_ts is not None:     # Fehler der Vorstufe ist ueberbrueckt
+                    self._debug_trace_get(room_name, trace_ts).pop("llm_fehler", None)
+                letzte = i == len(stufen) - 1
+                grenze = 0.0 if (ohne_limit or letzte) else s["nach_s"]
+                t1 = time.time()
+                task = asyncio.ensure_future(s["fn"](b, system, messages, room_name, trace_ts))
+                laufend[task] = (i, s, t1)
+                frist = t1 + grenze if grenze > 0 else None
+                while laufend:
+                    warte = None if frist is None else max(0.0, frist - time.time())
+                    fertig, _ = await asyncio.wait(list(laufend), timeout=warte,
+                                                   return_when=asyncio.FIRST_COMPLETED)
+                    if not fertig:                      # Wartezeit um, die Stufe rechnet weiter
+                        log.warning("KI-Funker: %s länger als %.0f s -- nächste Stufe (rechnet weiter)",
+                                    s["name"], grenze)
+                        grund = f"{s['name']}: länger als {grenze:.0f} s"
+                        break
+                    for t in fertig:
+                        raw = _ende(t)
+                        if raw:
+                            _aufraeumen()
+                            self._stoerung_pruefen("kette", True, "", "✅ Antwort-Kette: antwortet wieder", schwelle=3)
+                            return raw
+                    if task not in laufend:             # diese Stufe ist gescheitert
+                        grund = f"{s['name']}: Fehler oder leere Antwort"
+                        if not letzte:
+                            break                       # gleich die naechste Stufe
+                        # letzte Stufe: auf noch rechnende fruehere warten
+            # alle Stufen gestartet, noch rechnende abwarten
+            while laufend:
+                fertig, _ = await asyncio.wait(list(laufend), return_when=asyncio.FIRST_COMPLETED)
+                for t in fertig:
+                    raw = _ende(t)
+                    if raw:
+                        _aufraeumen()
+                        self._stoerung_pruefen("kette", True, "", "✅ Antwort-Kette: antwortet wieder", schwelle=3)
+                        return raw
+        finally:
+            _aufraeumen()
         self._stoerung_pruefen("kette", False,
                                "⚠️ Antwort-Kette: keine Stufe antwortet (zuletzt " + grund + ") – Robert und Susi schweigen",
                                "", schwelle=3)
@@ -14168,6 +14232,9 @@ class TXServer:
             ids = [m["id"] for m in daten
                    if isinstance(m, dict) and str(m.get("id", "")).endswith(":free")
                    and not str(m["id"]).startswith("~")
+                   # reine Werkzeug-Modelle (antworten nur mit Tool-Aufrufen, 17.12.
+                   # HTTP 400 "requires a non-empty 'tools' array") und Waechter
+                   and not re.search(r"toolcall|guard|embed", str(m["id"]), re.I)
                    and "text" in ((m.get("architecture") or {}).get("output_modalities") or [])
                    and not (m.get("expiration_date") and str(m["expiration_date"]) < jetzt)]
             ids.sort(key=lambda i: (not i.startswith("google/gemma"), i))

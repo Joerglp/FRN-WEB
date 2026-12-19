@@ -996,7 +996,19 @@ class TranscriptionPipeline:
             pending = sorted(self.wav_dir.glob("*.meta"), reverse=True)
             if not pending:
                 return
-            meta_path = pending[0]
+            # 19.12.: Frische Aufnahmen (unter 5 min) der Reihe nach, aelteste
+            # zuerst -- sonst kam bei kurzem Stau die Frage mitten im Gespraech
+            # als letzte dran und war dann zu alt fuer eine Antwort (18.12.
+            # 07:42). Alter Rueckstau weiter neueste zuerst.
+            jetzt = time.time()
+            frisch = []
+            for _p in pending:
+                try:
+                    if jetzt - _p.stat().st_mtime < 300:
+                        frisch.append(_p)
+                except OSError:
+                    pass
+            meta_path = min(frisch) if frisch else pending[0]
             try:
                 import json as _json
                 meta = _json.loads(meta_path.read_text(encoding="utf-8"))
@@ -1085,6 +1097,10 @@ class TranscriptionPipeline:
                     _dur_s = _w.getnframes() / float(_w.getframerate() or 8000)
             except Exception:
                 _dur_s = 0.0
+            # Kontroll-/Tempo-Laeufe sind nur eine Gegenprobe: Whisper braucht
+            # ~1 s je Aufnahme. Vorher 120 s Grenze -- hing die Box, stand die
+            # ganze Warteschlange 2 min (18.12. 07:41).
+            _kontroll_grenze = max(20.0, 10.0 + _dur_s)
             while True:
                 ausgewichen = None
                 if remote_url:
@@ -1138,7 +1154,7 @@ class TranscriptionPipeline:
                             _mw2: dict = {}
                             try:
                                 _t2 = await asyncio.wait_for(
-                                    transcribe_wav(_var, model_size, language, _mw2), timeout=120.0)
+                                    transcribe_wav(_var, model_size, language, _mw2), timeout=_kontroll_grenze)
                             except Exception as _e2:
                                 log.debug("Tempo-Zweitlauf %.2f fehlgeschlagen: %r", _tp, _e2)
                                 _t2 = ""
@@ -1219,7 +1235,7 @@ class TranscriptionPipeline:
                                 raise RuntimeError("keine Kontroll-Variante")
                             mw_k = {}
                             kontrolle = await asyncio.wait_for(
-                                transcribe_wav(_var, model_size, language, mw_k), timeout=120.0)
+                                transcribe_wav(_var, model_size, language, mw_k), timeout=_kontroll_grenze)
                             if not kontrolle.strip():
                                 # Kontroll-Lauf vom Halluzinationsfilter geleert
                                 # (2026-09-25): bisher ergab das 0 % und warf den
@@ -1234,7 +1250,7 @@ class TranscriptionPipeline:
                                 if _var is not None:
                                     mw_k = {}
                                     kontrolle = await asyncio.wait_for(
-                                        transcribe_wav(_var, model_size, language, mw_k), timeout=120.0)
+                                        transcribe_wav(_var, model_size, language, mw_k), timeout=_kontroll_grenze)
                                     log.info("[%s] Kontroll-Lauf leer -- zweiter Versuch (langsamer): %s",
                                              room, "auch leer" if not kontrolle.strip() else "Text erkannt")
                             confidence = difflib.SequenceMatcher(
@@ -1259,7 +1275,7 @@ class TranscriptionPipeline:
                                     "lp": logprob, "lp_k": mw_k.get("avg_logprob"),
                                 }, ensure_ascii=False)
                         except Exception as e:
-                            log.debug("[%s] Kontroll-Lauf fehlgeschlagen: %s", room, e)
+                            log.warning("[%s] Kontroll-Lauf fehlgeschlagen: %r", room, e)
                         finally:
                             _unlink(_var)
                     break  # Erfolg
