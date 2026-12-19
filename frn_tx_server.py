@@ -4436,6 +4436,28 @@ class TXServer:
             log.warning("[%s] Quittung: %s", room_name, e)
             return False
 
+    def _funkbefehl_quelle(self, room_name: str, turn_on: bool) -> str:
+        """'per Funkbefehl, Gottfried: „…aus, Robert“' fuer die Meldung (19.12.):
+        wer den Befehl gesprochen hat (Stimmerkennung) und was genau."""
+        def _zeile(z) -> str:
+            sp, tx = (z[0] or "Sprecher unbekannt"), re.sub(r"\s+", " ", z[1] or "").strip()
+            return f"{sp}: „{tx[:140]}{'…' if len(tx) > 140 else ''}“"
+        quelle = "per Funkbefehl"
+        try:
+            letzter = (self.__dict__.get("_letzter_spruch") or {}).get(room_name)
+            ausl = None
+            if not turn_on:
+                ausl = (self.__dict__.get("_aus_ausloeser") or {}).pop(
+                    (_BOT_KONTEXT.get(), room_name), None)
+            z = ausl or letzter
+            if z:
+                quelle += ", " + _zeile(z)
+            if ausl and letzter and letzter[2] != ausl[2]:   # nach Rueckfrage bestaetigt
+                quelle += f", bestätigt von {letzter[0] or 'Sprecher unbekannt'}"
+        except Exception as e:
+            log.debug("Funkbefehl-Quelle: %s", e)
+        return quelle
+
     async def _bot_apply_command(self, room: "FRNTXRoom", room_name: str,
                                  bot: dict, cmd: str):
         """Schaltet den Bot per Funkbefehl und quittiert per Stimme."""
@@ -4444,7 +4466,7 @@ class TXServer:
         log.info("[%s] KI-Funker per Funk %s (nur dieser Raum)", room_name,
                  "geweckt" if turn_on else "stummgeschaltet")
         self._bot_melden("an" if turn_on else "aus", bot.get("name") or "Robert",
-                         room_name, "per Funkbefehl")
+                         room_name, self._funkbefehl_quelle(room_name, turn_on))
         ctl = bot.get("control") or {}
         if ctl.get("confirm", True):
             txt = (ctl.get("reply_on") if turn_on else ctl.get("reply_off")) or ""
@@ -4708,6 +4730,8 @@ class TXServer:
             self._bot_state_merken()
         if own:
             return   # eigenes Echo -- keine Spur, das ist kein "gehoerter" Funkspruch
+        # Fuer die Telegram-Meldung "wer hat geschaltet" (19.12.)
+        self.__dict__.setdefault("_letzter_spruch", {})[room_name] = (callsign, text, ts)
         if self._aus_rueckfrage_pruefen(room, room_name, ts, low):
             return
         self._mitschreiber_pruefen(room_name, ts, text, bot)
@@ -4784,6 +4808,9 @@ class TXServer:
         # Sprachsteuerung: greift AUCH bei deaktiviertem Bot (sonst kein Wecken).
         # No-Op (schon im Zielzustand) fällt durch zur normalen Antwort-Logik.
         cmd = self._bot_command(bot, name, low)
+        if cmd == "off" and bot.get("enabled"):
+            self.__dict__.setdefault("_aus_ausloeser", {})[(_BOT_KONTEXT.get(), room_name)] = \
+                (self.__dict__.get("_letzter_spruch") or {}).get(room_name)
         if cmd == "off" and bot.get("enabled") and self._aus_nur_kurz(bot, name, low):
             self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
                                   detail="Sprachsteuerung: aus? -- Rückfrage", final=True)
@@ -7880,6 +7907,54 @@ class TXServer:
         namen += list((getattr(self, "_speaker_enrollments", None) or {}).keys())
         return sorted({n for n in namen if n and n.lower() != (bot.get("name") or "robert").lower()})
 
+    # ── Nachricht in einen anderen Raum (19.12.) ────────────────────────────
+    # "Robert, sag mal im Freenet …" / "frag mal auf Kanal 74, …": Zustellung im
+    # Zielraum (gleiche Gruppe), bei einer Frage geht die erste Antwort dort
+    # als Nachricht zurueck in den Herkunftsraum.
+    _NG_RAUM_RE = re.compile(r"ausricht|\bricht\w*\b[^.!?]{0,100}\baus\b|\bsag|\bfrag|bescheid|gr[üu](?:ß|ss)|\bmeld|erz[äa]hl|bestell", re.I)
+    _RAUM_NACHRICHT_H = 6           # ohne Empfaengernamen verfaellt sie nach 6 h
+    _RAUM_ANTWORT_S = 120           # so lange wartet eine Frage auf Antwort
+
+    def _raum_sprechname(self, raum: str) -> str:
+        teil = (raum or "").split("-")[-1].strip()
+        m = re.fullmatch(r"(?i)ch\s*(\d+)", teil)
+        return f"Kanal {m.group(1)}" if m else (teil or raum)
+
+    def _raum_muster(self, raum: str):
+        teil = (raum or "").split("-")[-1].strip().lower()
+        muster = [re.escape(raum.lower()), re.escape(teil)]
+        m = re.fullmatch(r"ch\s*(\d+)", teil)
+        if m:
+            muster.append(rf"(?:kanal|channel|ch|c\.?\s?h\.?)\s*{m.group(1)}\b")
+        if "freenet" in teil:
+            muster.append(r"fr(?:ee|ei|i)\s*-?\s*net")
+        robert = self.cfg.get("voice", {}).get("bot", {})
+        for a in (self._raum_werte(robert, raum).get("ansprache") or []):
+            if str(a).strip():
+                muster.append(re.escape(str(a).strip().lower()))
+        return re.compile(r"\b(?:" + "|".join(muster) + r")", re.I)
+
+    def _ziel_raeume(self, room_name: str) -> list[str]:
+        """Andere Raeume derselben Gruppe, in denen Robert sprechen darf."""
+        robert = self.cfg.get("voice", {}).get("bot", {})
+        alle = list(robert.get("rooms") or []) or [r.name for r in self.rooms.values()]
+        g = self._gruppe_von(room_name)
+        return [r for r in dict.fromkeys(alle)
+                if r and r != room_name and self._gruppe_von(r) == g]
+
+    def _raum_im_text(self, text: str, room_name: str) -> str:
+        """Genannter anderer Raum (gleiche Gruppe) oder ""."""
+        for r in self._ziel_raeume(room_name):
+            if self._raum_muster(r).search(text or ""):
+                return r
+        return ""
+
+    def _raum_auftrag(self, text: str, room_name: str) -> str:
+        """Bitte, in einem anderen Raum etwas zu sagen/fragen -> Zielraum."""
+        if not self._NG_RAUM_RE.search(text or ""):
+            return ""
+        return self._raum_im_text(text, room_name)
+
     async def _spontan_senden(self, room, room_name: str, text: str, art: str,
                               warten_s: float = 300) -> bool:
         """In der naechsten Funkpause einen festen Satz senden, mit derselben
@@ -7956,7 +8031,7 @@ class TXServer:
     _NG_ZURUECK_RE = re.compile(r"zur[üu]ck|gleichfalls|ebenso|erwider|\b(?:ihm|ihr)\s+(?:\S+\s+){0,2}gr[üu]|"
                                 r"gr[üu](?:ß|ss)\w*\s+(?:\S+\s+){0,2}(?:ihn|sie)\b", re.I)
     _NG_NOTIZ_RE = re.compile(r"\bmerk|vergiss\w*\s+nicht|notier|aufschreib|schreib\w*\s+(?:dir|das)\s+auf", re.I)
-    _NG_ZUSTELLUNG_RE = re.compile(r"^(\w+), ich soll dir was ausrichten")
+    _NG_ZUSTELLUNG_RE = re.compile(r"^(\w+), ich soll dir (?:aus [^:]{1,40}? )?was ausrichten")
 
     def _nachgang_planen(self, room_name: str, t: float) -> None:
         """Nach jeder Sendung von Robert: Auswertung, sobald 90 s Ruhe ist."""
@@ -8016,6 +8091,11 @@ class TXServer:
         will_nachricht = bot.get("nachrichten_enabled", True) and any(
             self._NG_NACHRICHT_RE.search(x) for x in an_robert)
         will_notiz = bot.get("notebook_enabled") and any(self._NG_NOTIZ_RE.search(x) for x in an_robert)
+        # Bitte fuer einen anderen Raum (19.12.)
+        raum_ziele = list(dict.fromkeys(r for x in an_robert for r in [self._raum_auftrag(x, room_name)] if r)) \
+            if bot.get("nachrichten_enabled", True) else []
+        if raum_ziele:
+            will_nachricht = True
         # Gerade zugestellt: X bekam eine Nachricht von Y. Schickt X direkt danach
         # etwas zurueck, geht das an Y (in der Mitschrift steht X oft als "Funker").
         zugestellt_von, rueckgruss = {}, []
@@ -8035,6 +8115,17 @@ class TXServer:
             log.info("[%s] Nachgang: kein Auftrag an Robert (%d Zeilen)", room_name, len(zeilen))
             return {}
         namen = ", ".join(self._bekannte_namen(bot)) or "-"
+        raum_zusatz = ""
+        if raum_ziele:
+            liste = "; ".join(f"\"{r}\" ({self._raum_sprechname(r)})" for r in self._ziel_raeume(room_name))
+            raum_zusatz = (
+                "\nAndere Räume: " + liste + ". Soll Robert etwas in einem dieser Räume sagen oder "
+                "dort jemanden etwas fragen, ist art \"ausrichten\" mit \"raum\": genauer Raumname "
+                "aus der Liste und \"frage\": true, wenn dort eine Frage gestellt werden soll (sonst "
+                "false). an ist dann die Person dort oder null, wenn es an alle dort geht. text ist "
+                "der Satz, den Robert dort sagt, mit dem Vornamen des Absenders; eine Frage als Frage "
+                "in indirekter Rede ('Jörg möchte wissen, wer …'). Was Robert selbst betrifft, in "
+                "Ich-Form. Bei allen anderen Aufträgen fehlt raum.")
         system = self._NACHGANG_SYSTEM
         if len(bot_namen) > 1:
             alle = " oder ".join(bot_namen)
@@ -8045,7 +8136,8 @@ class TXServer:
             f"Heute ist {self._WOCHENTAGE[datetime.now().weekday()]}, {datetime.now():%d.%m.%Y}.\n\n"
             f"Gespräch:\n{ausschnitt}\n\nNamen, die auf dem Kanal vorkommen: {namen}\n\n"
             + (self._NACHGANG_AUFGABE if len(bot_namen) < 2 else
-               self._NACHGANG_AUFGABE.replace("bittet Robert", f"bittet {' oder '.join(bot_namen)}")),
+               self._NACHGANG_AUFGABE.replace("bittet Robert", f"bittet {' oder '.join(bot_namen)}"))
+            + raum_zusatz,
             num_predict=500, als_json=True)
         d = json.loads(roh or "{}")
         auftraege = [x for x in (d.get("auftraege") or []) if isinstance(x, dict)]
@@ -8070,22 +8162,33 @@ class TXServer:
                 satz = re.sub(r"\b(?:[Dd]er |[Ee]in )?Funker\b", von or "jemand aus der Runde", satz)
                 satz = re.sub(r"\b[Jj]emand aus der Runde\b", von, satz) if von else satz
                 satz = satz.replace("Joerg", "Jörg")
-                satz = re.sub(rf"^{re.escape(an)}\W+", "", satz)
+                if an:
+                    satz = re.sub(rf"^{re.escape(an)}\W+", "", satz)
                 satz = satz[:1].upper() + satz[1:]
-                if not re.fullmatch(r"[A-Za-zÄÖÜäöüß\- ]{2,30}", an) or len(satz) < 3 \
+                # Zielraum (19.12.): nur ein anderer Raum derselben Gruppe
+                zr = str(n.get("raum") or "").strip() if raum_ziele else ""
+                if zr and zr not in self._ziel_raeume(room_name):
+                    zr = self._raum_im_text(zr, room_name)
+                if zr and an.lower() in ("funker", "jemand", "alle", "runde", "null", "none"):
+                    an = ""
+                if zr and not an:
+                    if len(satz) < 3:
+                        continue
+                elif not re.fullmatch(r"[A-Za-zÄÖÜäöüß\- ]{2,30}", an) or len(satz) < 3 \
                         or an.lower() in ("funker", "jemand", "alle", "runde"):
                     continue
                 an = an[:1].upper() + an[1:]
-                if an.lower() in [n.lower() for n in bot_namen]:
+                if an and an.lower() in [n.lower() for n in bot_namen]:
                     continue
                 # Empfaenger sendete gerade selbst: er ist da, eine Nachricht
                 # (meist eine Grussbitte) waere nachtraeglich fehl am Platz.
-                if zeilen and any(self._namen_norm(w) == self._namen_norm(an)
-                                  and t >= zeilen[-1][0] - 180 for t, w, _x in zeilen):
+                if not zr and zeilen and any(self._namen_norm(w) == self._namen_norm(an)
+                                             and t >= zeilen[-1][0] - 180 for t, w, _x in zeilen):
                     log.info("Nachgang: Nachricht für %s verworfen (war gerade selbst auf dem Kanal)", an)
                     continue
                 doppelt = any(
-                    self._namen_norm(a.get("an", "")) == self._namen_norm(an)
+                    (a.get("zielraum") or "") == zr
+                    and self._namen_norm(a.get("an", "")) == self._namen_norm(an)
                     and jetzt - float(a.get("ts") or 0) < 2 * 86400
                     and difflib.SequenceMatcher(None, a.get("satz", "").lower(), satz.lower(),
                                                 autojunk=False).ratio() > 0.6
@@ -8096,11 +8199,15 @@ class TXServer:
                            "raum": room_name, "an": an, "von": von, "satz": satz[:300],
                            "original": ausschnitt[-1500:], "zugestellt": None, "versuche": 0,
                            "bot": zusteller}
+                if zr:
+                    eintrag["zielraum"] = zr
+                    eintrag["frage"] = bool(n.get("frage")) or satz.rstrip().endswith("?") \
+                        or bool(re.search(r"\b(?:wissen|fragt|fragen|frag)\b", satz, re.I))
                 erg["nachrichten"].append(eintrag)
                 if speichern:
                     self._nachrichten.append(eintrag)
-                    log.info("[%s] Nachgang: Nachricht für %s (von %s): %s",
-                             room_name, an, von or "?", satz)
+                    log.info("[%s] Nachgang: Nachricht für %s%s (von %s): %s",
+                             room_name, an or "alle", f" in {zr}" if zr else "", von or "?", satz)
             if speichern and erg["nachrichten"]:
                 self._nachrichten_speichern()
         if will_notiz:
@@ -8155,17 +8262,30 @@ class TXServer:
         vorher = len(self._nachrichten)
         self._nachrichten = [n for n in self._nachrichten
                              if (n.get("zugestellt") and jetzt - n["zugestellt"] < 3 * 86400)
-                             or (not n.get("zugestellt") and jetzt - n.get("ts", 0) < frist)]
+                             or (not n.get("zugestellt") and jetzt - n.get("ts", 0) <
+                                 (self._RAUM_NACHRICHT_H * 3600 if n.get("zielraum") and not n.get("an")
+                                  else frist))]
         if len(self._nachrichten) != vorher:
             self._nachrichten_speichern()
         if jetzt - ts > self._BEGRUESSUNG_RUECKSTAU_S:
             return
+        self._raum_antwort_pruefen(room_name, callsign, text, ts)
         low = self._namen_norm(text)
         cs = self._namen_norm(callsign)
         for n in self._nachrichten:
             if n.get("zugestellt") or n.get("plan") or ts < n.get("ts", 0) + 20:
                 continue
             if jetzt < n.get("naechster", 0):
+                continue
+            # Nachricht fuer einen anderen Raum (19.12.) nur dort zustellen
+            if n.get("zielraum") and n["zielraum"] != room_name:
+                continue
+            if n.get("zielraum") and not n.get("an"):
+                nbid = n.get("bot") or ""
+                zbid = nbid if nbid in self._bot_ids() else ""
+                if zbid in aktiv and self._bot_raum_ok(zbid, room_name):
+                    n["plan"] = True     # jemand ist dort auf Kanal: naechste Pause
+                    asyncio.create_task(self._raumnachricht_zustellen(room, room_name, n, zbid))
                 continue
             nbid = n.get("bot") or ""
             if (nbid if nbid in self._bot_ids() else "") not in aktiv:
@@ -8199,6 +8319,7 @@ class TXServer:
                             and (mbid if mbid in self._bot_ids() else "") == zbid
                             and (not m.get("raum") or self._gruppe_von(m["raum"])
                                  == self._gruppe_von(room_name))
+                            and m.get("zielraum", room_name) == room_name
                             and ts >= m.get("ts", 0) + 20 and jetzt >= m.get("naechster", 0)):
                         m["plan"] = True
                 asyncio.create_task(self._nachricht_zustellen(room, room_name, n["an"], zbid))
@@ -8220,26 +8341,77 @@ class TXServer:
                  if not n.get("zugestellt") and n.get("plan")
                  and self._namen_norm(n["an"]) == self._namen_norm(an)
                  and ((n.get("bot") or "") if (n.get("bot") or "") in self._bot_ids() else "") == bid
-                 and (not n.get("raum") or self._gruppe_von(n["raum"]) == self._gruppe_von(room_name))]
+                 and (not n.get("raum") or self._gruppe_von(n["raum"]) == self._gruppe_von(room_name))
+                 and n.get("zielraum", room_name) == room_name]
         if not offen:
             return
-        saetze = " Und: ".join(n["satz"].rstrip(".!") + "." for n in offen)
-        text = f"{an}, ich soll dir was ausrichten: {saetze}"
+        saetze = " Und: ".join(n["satz"].rstrip(".!?") + ("?" if n["satz"].rstrip().endswith("?") else ".")
+                               for n in offen)
+        herkunft = next((self._raum_sprechname(n["raum"]) for n in offen
+                         if n.get("zielraum") and n.get("raum")), "")
+        text = (f"{an}, ich soll dir aus {herkunft} was ausrichten: {saetze}" if herkunft
+                else f"{an}, ich soll dir was ausrichten: {saetze}")
         tok = self._bot_im(bid)
         try:
             ok = await self._spontan_senden(room, room_name, text, "(Nachricht zugestellt)", 300)
         finally:
             _BOT_KONTEXT.reset(tok)
+        self._zustellung_buchen(offen, ok, room_name)
+
+    def _zustellung_buchen(self, offen: list, ok: bool, room_name: str) -> None:
         for n in offen:
             n.pop("plan", None)
             n.pop("gegruesst", None)
             if ok:
                 n["zugestellt"] = time.time()
                 n["zugestellt_raum"] = room_name
+                if n.get("zielraum") and n.get("frage"):
+                    n["antwort_bis"] = n["zugestellt"] + self._RAUM_ANTWORT_S
             else:
                 n["versuche"] = n.get("versuche", 0) + 1
                 n["naechster"] = time.time() + 300
         self._nachrichten_speichern()
+
+    async def _raumnachricht_zustellen(self, room, room_name: str, n: dict, bid: str = ""):
+        """Nachricht aus einem anderen Raum an alle hier (19.12.)."""
+        _BOT_RAUM.set(room_name)    # gilt nur fuer diesen Task
+        herkunft = self._raum_sprechname(n.get("raum") or "")
+        satz = n["satz"].strip()
+        text = (f"Eine Frage aus {herkunft}: {satz}" if n.get("frage")
+                else f"Ich soll aus {herkunft} was ausrichten: {satz}")
+        tok = self._bot_im(bid)
+        try:
+            ok = await self._spontan_senden(room, room_name, text, "(Nachricht aus anderem Raum)", 300)
+        finally:
+            _BOT_KONTEXT.reset(tok)
+        self._zustellung_buchen([n], ok, room_name)
+
+    def _raum_antwort_pruefen(self, room_name: str, callsign: str, text: str, ts: float) -> None:
+        """Erste Antwort auf eine zugestellte Frage aus einem anderen Raum geht
+        als Nachricht dorthin zurueck (an den Fragenden, sonst an alle)."""
+        jetzt = time.time()
+        for n in list(self._nachrichten):
+            if not (n.get("zielraum") == room_name and n.get("frage") and n.get("zugestellt")
+                    and not n.get("antwort") and jetzt < n.get("antwort_bis", 0)
+                    and ts > n["zugestellt"] - 1):
+                continue
+            t = re.sub(r"\s+", " ", text or "").strip()
+            if len(t.split()) < 2:
+                continue
+            n["antwort"] = t[:300]
+            wer = callsign or "jemand"
+            von = n.get("von") or ""
+            zurueck = {"id": f"{int(jetzt * 1000):x}a", "ts": jetzt - 20, "raum": room_name,
+                       "zielraum": n.get("raum") or "", "an": von, "von": callsign or "",
+                       "satz": f"Auf die Frage hat {wer} geantwortet: {t[:250]}",
+                       "original": t[:1500], "zugestellt": None, "versuche": 0,
+                       "bot": n.get("bot") or "", "antwort_auf": n.get("id")}
+            if zurueck["zielraum"]:
+                self._nachrichten.append(zurueck)
+                log.info("[%s] Antwort auf Frage aus %s (%s): %s", room_name,
+                         zurueck["zielraum"], wer, t)
+            self._nachrichten_speichern()
+            return
 
     _RB_WOCHENTAG = {"montag": 0, "dienstag": 1, "mittwoch": 2, "donnerstag": 3,
                      "freitag": 4, "samstag": 5, "sonnabend": 5, "sonntag": 6}
@@ -8716,7 +8888,8 @@ class TXServer:
         # fest im Prompt, bot Robert bei "kannst Robert ja einkaufen schicken"
         # von sich aus an, etwas auszurichten -- im Test 2 von 40, so 0 von 40).
         letzter = next((x for _t, w, x in reversed(recent) if not w.endswith(" (du)")), "")
-        if self._NG_NACHRICHT_RE.search(letzter or "") or self._NG_NOTIZ_RE.search(letzter or ""):
+        if (self._NG_NACHRICHT_RE.search(letzter or "") or self._NG_NOTIZ_RE.search(letzter or "")
+                or self._raum_auftrag(letzter or "", raum or anker_key or _BOT_RAUM.get())):
             spaet.append("Das ist eine Bitte, etwas auszurichten oder dir zu merken: sag einfach zu.")
         # Nachfragen dosiert (16.10., User: "ein bisschen was fragen koennten
         # die aber"). Als fester Prompt-Satz fragte gemma fast immer (Robert
