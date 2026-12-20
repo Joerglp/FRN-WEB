@@ -2826,6 +2826,11 @@ class TXServer:
         return self._bot_feld("anschluss")
 
     @property
+    def _anschluss_offen(self) -> dict:
+        """Raum -> Zeit einer Anschlussfrage, auf die noch nicht gesendet wurde."""
+        return self._bot_feld("anschluss_offen")
+
+    @property
     def _kurzruf_zuletzt(self) -> dict:
         return self._bot_feld("kurzruf")
 
@@ -4957,6 +4962,7 @@ class TXServer:
                                   detail="Name nur erwähnt (Erzählung über jemanden) -- keine Ansprache")
         if name_hit:
             self._anschluss_folge[room_name] = 0
+            self._anschluss_offen.pop(room_name, None)
         name_or_call = name_hit or bool(self._BOT_CALL_RE.search(low))
         # Schalter "nur auf Ansprache" (User-Wunsch 2026-09-16): dann meldet
         # sich Robert AUSSCHLIESSLICH, wenn sein Name faellt -- kein
@@ -4984,7 +4990,11 @@ class TXServer:
                                              f"Antworten ohne Namensruf) -- erst wieder auf Ansprache",
                                       final=True)
                 return
-            self._anschluss_folge[room_name] = self._anschluss_folge.get(room_name, 0) + 1
+            # Gezaehlt wird erst, wenn wirklich gesendet wurde (20.12.): 03:42
+            # zaehlten eine blosse Erwaehnung waehrend der laufenden Antwort und
+            # ein SKIP mit, nach EINER Antwort war die Grenze erreicht und
+            # Gottfrieds "Wer ist denn auf dem ersten Platz?" blieb liegen.
+            self._anschluss_offen[room_name] = ts
             self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
                                   detail=f"Anschlussfrage ({now - last:.0f}s nach eigener "
                                          f"Sendung, Fenster {folge_s:.0f}s)")
@@ -5952,8 +5962,9 @@ class TXServer:
                     # Beim Namen gerufen, das Modell sagt trotzdem SKIP (30.11. 04:58:
                     # "Robert, hast du gut geschlafen?" blieb unbeantwortet): einmal
                     # nachfragen, mit ausdruecklichem Hinweis.
-                    log.info("[%s] KI-Funker: beim Namen gerufen, Modell sagte SKIP -- zweiter Versuch",
-                             room_name)
+                    if not _anschluss:
+                        log.info("[%s] KI-Funker: beim Namen gerufen, Modell sagte SKIP -- zweiter Versuch",
+                                 room_name)
                     if vs is not None:
                         vs.neu()
                     _tok2 = _BOT_STREAM_CB.set(vs.delta) if vs is not None else None
@@ -6172,6 +6183,8 @@ class TXServer:
             if not sent:
                 return
             self._bot_last_reply[room_name] = t1
+            if self._anschluss_offen.pop(room_name, None) is not None:
+                self._anschluss_folge[room_name] = self._anschluss_folge.get(room_name, 0) + 1
             self._nachgang_planen(room_name, t0)
             self._bot_protokoll(room_name, t0, t1, answer,
                                 gehoert or (hist[-1][2] if hist else ""), heard_ts)
