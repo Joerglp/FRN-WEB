@@ -2231,7 +2231,8 @@ class TXServer:
     async def _auto_send_voice(self, room: "FRNTXRoom", text: str,
                                speaker: str = "default",
                                force_xtts: bool = False,
-                               on_tx_start=None, abbruch=None) -> bool:
+                               on_tx_start=None, abbruch=None,
+                               pcm_fertig: bytes | None = None) -> bool:
         """Merkt sich das echte Sendefenster (_tx_fenster): _bot_own_tx beginnt
         schon vor TTS und Kanal-Warten, teils 30 s vor dem Tasten."""
         fenster = None
@@ -2247,7 +2248,7 @@ class TXServer:
                 on_tx_start()
         try:
             return await self._auto_send_voice_kern(room, text, speaker, force_xtts,
-                                                    getastet, abbruch)
+                                                    getastet, abbruch, pcm_fertig)
         finally:
             if fenster:
                 fenster[1] = time.time()
@@ -2255,8 +2256,10 @@ class TXServer:
     async def _auto_send_voice_kern(self, room: "FRNTXRoom", text: str,
                                     speaker: str = "default",
                                     force_xtts: bool = False,
-                                    on_tx_start=None, abbruch=None) -> bool:
+                                    on_tx_start=None, abbruch=None,
+                                    pcm_fertig: bytes | None = None) -> bool:
         """Synthetisiert Text und sendet ihn direkt in den Raum (ohne WS-Client).
+        pcm_fertig: schon erzeugter Ton (8 kHz s16le), dann ohne TTS senden.
 
         Gleicher Ablauf wie SPEAK_VOICE: erst Stimme erzeugen, dann Sender
         tasten (kein toter Träger), Echtzeit-Sendeloop, sauberes end_tx.
@@ -2277,6 +2280,8 @@ class TXServer:
         lang = self._sprache_aktiv(getattr(room, "name", "")) or vcfg.get("language", "de")
         if lang != "de" and not xtts:
             lang = "de"
+        if pcm_fertig:
+            xtts = False            # fertiger Ton: kein Stream, keine Synthese
         if xtts and vcfg.get("xtts_stream", True):
             url = (vcfg.get("xtts_url") if force_xtts else vcfg.get("remote_url")) or vcfg.get("xtts_url") or ""
             ergebnis = await self._auto_send_voice_stream(room, text, speaker, url.strip(),
@@ -2287,8 +2292,8 @@ class TXServer:
         if not isinstance(text, str):
             return False        # Vorstart gibt es nur ueber den Stream
         try:
-            pcm  = await self._get_voice_pcm(text, lang,
-                                             speaker, force_xtts=force_xtts)
+            pcm  = pcm_fertig or await self._get_voice_pcm(text, lang,
+                                                           speaker, force_xtts=force_xtts)
         except Exception as e:
             log.warning("[%s] Auto-Senden: TTS fehlgeschlagen: %s", room.name, e)
             return False
@@ -2581,6 +2586,10 @@ class TXServer:
             "enabled": False,
             "searxng_url": "http://127.0.0.1:8075/search",
             "max_results": 3,
+            # Dauert die Suche laenger als hinweis_s Sekunden, sagt der Funker
+            # vorab einen fertig erzeugten Satz (0 = aus). Leere Liste = Standard.
+            "hinweis_s": 2.0,
+            "hinweis_texte": [],
         },
         # Sprachsteuerung über Funk: "<Name> aus" macht stumm, "<Name> start"
         # weckt wieder. Greift auch bei deaktiviertem Bot (sonst kein Wecken).
@@ -7040,6 +7049,85 @@ class TXServer:
             return ""
         return f"Tagesprogramm{stand}:\n" + "\n\n".join(teile)
 
+    _SUCHHINWEIS_TEXTE = ("Moment, ich schau mal nach.", "Ja, ich schau gerade mal nach.",
+                          "Einen Moment, ich guck mal eben.")
+
+    @staticmethod
+    def _suchhinweis_s(bot: dict) -> float:
+        ws = bot.get("websearch") or {}
+        try:
+            return max(0.0, float(ws.get("hinweis_s", bot.get("websuche_hinweis_s", 2.0)) or 0))
+        except (TypeError, ValueError):
+            return 2.0
+
+    def _suchhinweis_texte(self, bot: dict) -> list[str]:
+        t = (bot.get("websearch") or {}).get("hinweis_texte") or bot.get("websuche_hinweis_texte")
+        t = [str(x).strip() for x in t if str(x).strip()] if isinstance(t, list) else []
+        return t or list(self._SUCHHINWEIS_TEXTE)
+
+    def _suchhinweis_sprecher(self, bot: dict) -> str:
+        vcfg = self.cfg.get("voice", {})
+        return ((bot.get("xtts_speaker") if _BOT_KONTEXT.get() else "")
+                or vcfg.get("xtts_speaker") or "aaron_dreschner").strip()
+
+    async def _suchhinweis_pcm(self, bot: dict, text: str) -> bytes:
+        """Fertiger Ton je Stimme und Satz, einmal erzeugt, dann aus dem Speicher."""
+        cache = self.__dict__.setdefault("_suchhinweis_cache", {})
+        key = (self._suchhinweis_sprecher(bot), text)
+        if key not in cache:
+            lang = self.cfg.get("voice", {}).get("language", "de")
+            cache[key] = await self._get_voice_pcm(text, lang, key[0])
+        return cache[key]
+
+    async def _suchhinweis_vorbereiten(self, warten: float = 60):
+        """Beim Start (und nach Aenderung im Admin-Panel) alle Hinweis-Saetze
+        fuer Robert und die weiteren Bots erzeugen."""
+        await asyncio.sleep(warten)
+        for bid in self._bot_ids():
+            tok = self._bot_im(bid)
+            try:
+                bot = self._bot_cfg()
+                if self._suchhinweis_s(bot) <= 0:
+                    continue
+                for t in self._suchhinweis_texte(bot):
+                    try:
+                        await self._suchhinweis_pcm(bot, t)
+                    except Exception as e:
+                        log.info("Suchhinweis nicht vorbereitet (%s): %s", t, e)
+                        return
+            finally:
+                _BOT_KONTEXT.reset(tok)
+        log.info("Suchhinweise vorbereitet: %d", len(self.__dict__.get("_suchhinweis_cache") or {}))
+
+    def _suchhinweis_starten(self, bot: dict, room_name: str, trace_ts: float) -> None:
+        gesagt = self.__dict__.setdefault("_suchhinweis_gesagt", {})
+        jetzt = time.time()
+        for k in [k for k, v in gesagt.items() if v < jetzt - 600]:
+            del gesagt[k]
+        if (room_name, trace_ts) in gesagt or self._gruppe_von(room_name) == "spielwiese":
+            return
+        room = next((r for r in self.rooms.values() if r.name == room_name), None)
+        if room is None:
+            return
+        gesagt[(room_name, trace_ts)] = jetzt
+        asyncio.create_task(self._suchhinweis_senden(room, room_name, bot, trace_ts))
+
+    async def _suchhinweis_senden(self, room, room_name: str, bot: dict, trace_ts: float) -> None:
+        text = random.choice(self._suchhinweis_texte(bot))
+        try:
+            pcm = await self._suchhinweis_pcm(bot, text)
+            t0 = time.time()
+            ok = await self._auto_send_voice(room, text, pcm_fertig=pcm)
+            if ok:
+                # nur Echo-Schutz, nicht in den Verlauf: der letzte Spruch im
+                # Prompt bleibt die Frage
+                self._bot_tx_merken(room_name, t0, time.time(), text, bot.get("name") or "Robert")
+                log.info("[%s] KI-Funker: Suchhinweis gesendet: %s", room_name, text)
+                self.debug_trace_step(room_name, trace_ts, "Suchhinweis", "ok",
+                                      detail=f"vorab gesagt: {text}")
+        except Exception as e:
+            log.info("[%s] Suchhinweis fehlgeschlagen: %s", room_name, e)
+
     async def _bot_websearch(self, bot: dict, query: str) -> str:
         """Fragt die lokale SearXNG-Instanz ab (JSON-API) und liefert eine
         kurze Zusammenfassung der Top-Treffer fürs Prompt ("" bei Fehler/
@@ -9177,7 +9265,15 @@ class TXServer:
         search_context = ""
         if search_query:
             _t0 = time.time()
-            search_context = await self._bot_websearch(bot, search_query)
+            _such = asyncio.ensure_future(self._bot_websearch(bot, search_query))
+            # Dauert die Suche, sagt der Funker vorab Bescheid (20.12., Suche
+            # brauchte 03:42 23 s): fertig erzeugter Ton, die Suche laeuft weiter.
+            _hs = self._suchhinweis_s(bot)
+            if _hs > 0 and do_trace and not with_raw:
+                _fertig, _ = await asyncio.wait({_such}, timeout=_hs)
+                if not _fertig:
+                    self._suchhinweis_starten(bot, room_name, trace_ts)
+            search_context = await _such
             _sdt = time.time() - _t0
             log.info("KI-Funker Websuche: %.1fs", _sdt)
             if do_trace:
@@ -10865,6 +10961,23 @@ class TXServer:
                         w["max_results"] = max(1, min(10, int(w_in["max_results"])))
                     except (TypeError, ValueError):
                         pass
+                if "hinweis_s" in w_in:
+                    try:
+                        w["hinweis_s"] = max(0.0, min(30.0, float(w_in["hinweis_s"])))
+                    except (TypeError, ValueError):
+                        pass
+                if "hinweis_texte" in w_in:
+                    t_in = w_in["hinweis_texte"]
+                    if isinstance(t_in, str):
+                        t_in = t_in.split("\n")
+                    if isinstance(t_in, list):
+                        w["hinweis_texte"] = [str(x).strip()[:120] for x in t_in
+                                              if str(x).strip()][:10]
+                _alt_ws = bot.get("websearch") or {}
+                if (w.get("hinweis_texte") != _alt_ws.get("hinweis_texte")
+                        or w.get("hinweis_s") != _alt_ws.get("hinweis_s")):
+                    self._suchhinweis_task = asyncio.ensure_future(
+                        self._suchhinweis_vorbereiten(warten=1))
                 bot["websearch"] = w
             if isinstance(body.get("control"), dict):
                 c_in = body["control"]
@@ -17335,6 +17448,7 @@ class TXServer:
         self._spiel_task = asyncio.create_task(self._spiel_loop())
         self._panel_warm_task = asyncio.create_task(self._panel_warm_loop())
         self._telegram_task = asyncio.create_task(self._telegram_loop())
+        self._suchhinweis_task = asyncio.create_task(self._suchhinweis_vorbereiten())
         self._stoerung_task = asyncio.create_task(self._stoerung_loop())
 
     def build_app(self) -> web.Application:

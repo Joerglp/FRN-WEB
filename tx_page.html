@@ -2049,7 +2049,17 @@ body { transition: margin .25s ease; }
               <label>Treffer im Prompt <small>1–10</small></label>
               <input type="number" id="ws-max" min="1" max="10" autocomplete="off">
             </div>
+            <div class="form-field">
+              <label>Suchhinweis nach <small>Sekunden, 0 = aus</small></label>
+              <input type="number" id="ws-hinweis-s" min="0" max="30" step="0.5" autocomplete="off">
+            </div>
+            <div class="form-field">
+              <label>Suchhinweis-Sätze <small>einer je Zeile, leer = Standard</small></label>
+              <textarea id="ws-hinweis-texte" rows="3" placeholder="Moment, ich schau mal nach.&#10;Ja, ich schau gerade mal nach.&#10;Einen Moment, ich guck mal eben." autocomplete="off"></textarea>
+            </div>
           </div>
+          <div class="adm-card-sub">Dauert die Suche länger, sagt der Funker vorab einen der Sätze. Der Ton wird
+            beim Start bzw. nach dem Speichern fertig erzeugt, nicht in der Spielwiese.</div>
         </div>
       </div>
 
@@ -5609,6 +5619,8 @@ async function loadBotAdmin() {
     document.getElementById("ws-enabled").checked = !!ws.enabled;
     document.getElementById("ws-url").value       = ws.searxng_url || "";
     document.getElementById("ws-max").value       = ws.max_results ?? 3;
+    document.getElementById("ws-hinweis-s").value = ws.hinweis_s ?? 2;
+    document.getElementById("ws-hinweis-texte").value = (ws.hinweis_texte || []).join("\n");
     document.getElementById("tp-enabled").checked = d.tagesprogramm_enabled !== false;
     document.getElementById("tp-zeit").value      = d.tagesprogramm_zeit || "05:30";
     document.getElementById("tp-zeit-abend").value = d.tagesprogramm_zeit_abend ?? "20:15";
@@ -6127,6 +6139,8 @@ async function saveBotAdmin() {
       enabled:     document.getElementById("ws-enabled").checked,
       searxng_url: document.getElementById("ws-url").value,
       max_results: numOderStandard("ws-max", 3),
+      hinweis_s:   numOderStandard("ws-hinweis-s", 2),
+      hinweis_texte: document.getElementById("ws-hinweis-texte").value.split("\n").map(x => x.trim()).filter(Boolean),
     },
     tagesprogramm_enabled:     document.getElementById("tp-enabled").checked,
     tagesprogramm_zeit:        document.getElementById("tp-zeit").value,
