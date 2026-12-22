@@ -1435,6 +1435,15 @@ body { transition: margin .25s ease; }
           <div class="form-field"><label>Stadt <small>z. B. „Geseke - “</small></label><input type="text" id="re-stadt" autocomplete="off"></div>
           <div class="form-field"><label>Band/Kanal</label><input type="text" id="re-band" autocomplete="off"></div>
         </div>
+        <div class="form-field">
+          <label>Begrüßung beim Betreten <small>sagt Robert einmal, wenn er den Raum (wieder) betritt; leer = keine</small></label>
+          <textarea id="re-eintritt" rows="2" autocomplete="off"></textarea>
+        </div>
+        <div class="adm-fields">
+          <div class="form-field"><label>Abschied in den Hintergrund <small>nach der Begrüßung; danach nur auf Ansprache, leer = keiner</small></label>
+            <textarea id="re-abschied" rows="2" autocomplete="off"></textarea></div>
+          <div class="form-field"><label>nach eigenen Sprüchen</label><input type="number" id="re-abschied-nach" min="1" max="50"></div>
+        </div>
         <label class="adm-sw"><input type="checkbox" id="re-stream"><span class="adm-sw-text">Empfang (Stream, Archiv, Robert hört mit)</span></label>
         <label class="adm-sw"><input type="checkbox" id="re-relay" onchange="relayFelder('re')"><span class="adm-sw-text">Ein Konto für Senden und Empfang</span></label>
         <div class="adm-fields" id="re-stream-konto">
@@ -1497,6 +1506,10 @@ body { transition: margin .25s ease; }
         <div class="adm-card-sub">Für einen Raum auf einem <b>anderen</b> FRN-Server das dort registrierte Konto oben eintragen und
           „Ein Konto“ anhaken: die TX-Verbindung bleibt dann dauerhaft im Raum und reicht alles an den Stream weiter,
           wie bei einem normalen FRN-Client. Ohne Haken braucht der Empfang ein eigenes Konto. Raumnamen müssen eindeutig sein.</div>
+        <div class="form-field">
+          <label>Begrüßung beim Betreten <small>sagt Robert einmal beim ersten Verbinden; leer = keine</small></label>
+          <textarea id="nr-eintritt" rows="2" autocomplete="off"></textarea>
+        </div>
         <div class="adm-fields" id="nr-stream-konto">
           <div class="form-field"><label>Stream-E-Mail <small>leer = zentrales Konto</small></label><input type="text" id="nr-s-email" autocomplete="off"></div>
           <div class="form-field"><label>Stream-Passwort</label><input type="password" id="nr-s-password" autocomplete="new-password"></div>
@@ -5332,6 +5345,7 @@ async function addRoom() {
                  frn_land: document.getElementById("nr-land").value,
                  frn_stadt: document.getElementById("nr-stadt").value,
                  frn_band: document.getElementById("nr-band").value,
+                 eintritt_gruss: document.getElementById("nr-eintritt").value,
                  stream_email: document.getElementById("nr-s-email").value.trim(),
                  stream_password: document.getElementById("nr-s-password").value,
                  stream_callsign: document.getElementById("nr-s-callsign").value.trim() };
@@ -5348,7 +5362,7 @@ async function addRoom() {
   showMsg("msg-rooms", `Raum '${mount}' angelegt.` + (data.stream_fehler ? ` Empfang: ${data.stream_fehler}` : ""),
           data.stream_fehler ? "error" : "ok");
   ["nr-mount","nr-name","nr-callsign","nr-email","nr-password","nr-server","nr-port",
-   "nr-s-email","nr-s-password","nr-s-callsign","nr-land","nr-stadt","nr-band"]
+   "nr-s-email","nr-s-password","nr-s-callsign","nr-land","nr-stadt","nr-band","nr-eintritt"]
     .forEach(id => document.getElementById(id).value = "");
   loadRooms();
   // Refresh room selector
@@ -5377,6 +5391,9 @@ function editRoom(room) {
   document.getElementById("re-land").value = room.frn_land || "";
   document.getElementById("re-stadt").value = room.frn_stadt || "";
   document.getElementById("re-band").value = room.frn_band || "";
+  document.getElementById("re-eintritt").value = room.eintritt_gruss || "";
+  document.getElementById("re-abschied").value = room.abschied_text || "";
+  document.getElementById("re-abschied-nach").value = room.abschied_nach || 3;
   relayFelder("re");
   ["re-email","re-password","re-s-email","re-s-password","re-s-callsign"]
     .forEach(id => document.getElementById(id).value = "");
@@ -5396,6 +5413,9 @@ async function saveRoomEdit() {
     frn_land: document.getElementById("re-land").value,
     frn_stadt: document.getElementById("re-stadt").value,
     frn_band: document.getElementById("re-band").value,
+    eintritt_gruss: document.getElementById("re-eintritt").value,
+    abschied_text: document.getElementById("re-abschied").value,
+    abschied_nach: parseInt(document.getElementById("re-abschied-nach").value) || 3,
     stream_email: v("re-s-email"), stream_password: document.getElementById("re-s-password").value,
     stream_callsign: v("re-s-callsign"),
   };

@@ -458,6 +458,15 @@ class FRNTXRoom:
         self.land             = "DE"
         self.stadt            = "Stream"
         self.band             = "0"
+        # Begruessung beim Betreten (22.12.): einmal sagen, wenn der Raum
+        # (wieder) betreten wird; eintritt_gesagt merkt den gesagten Text.
+        self.eintritt_gruss   = ""
+        self.eintritt_gesagt  = ""
+        # ... und nach ein paar eigenen Spruechen wieder in den Hintergrund:
+        # Abschiedssatz, danach im Raum nur noch auf Ansprache.
+        self.abschied_text    = ""
+        self.abschied_nach    = 3
+        self.abschied_ab      = 0.0     # >0: Begruessung gesagt, Abschied steht aus
         self._relay_ziele: set = set()  # asyncio.StreamWriter der Stream-Prozesse
         self._relay_liste     = b""     # letzte rohe Teilnehmerliste fuer neue Leser
         try:
@@ -1448,6 +1457,14 @@ class TXServer:
             )
             room.relay = bool(r.get("relay"))
             self._anmeldeangaben_setzen(room, r)
+            room.eintritt_gruss = str(r.get("eintritt_gruss") or "").strip()
+            room.eintritt_gesagt = str(r.get("eintritt_gesagt") or "").strip()
+            room.abschied_text = str(r.get("abschied_text") or "").strip()
+            try:
+                room.abschied_nach = max(1, int(r.get("abschied_nach") or 3))
+                room.abschied_ab = float(r.get("abschied_ab") or 0)
+            except (TypeError, ValueError):
+                pass
             self._set_room_callback(room)
             self.rooms[r["mount"]] = room
         log.info("Configured %d rooms: %s", len(self.rooms), list(self.rooms))
@@ -1509,6 +1526,15 @@ class TXServer:
             for feld, attr, std in self._ANMELDEANGABEN:
                 if getattr(r, attr) != std:
                     row[feld] = getattr(r, attr)
+            if r.eintritt_gruss:
+                row["eintritt_gruss"] = r.eintritt_gruss
+            if r.eintritt_gesagt:
+                row["eintritt_gesagt"] = r.eintritt_gesagt
+            if r.abschied_text:
+                row["abschied_text"] = r.abschied_text
+                row["abschied_nach"] = r.abschied_nach
+            if r.abschied_ab:
+                row["abschied_ab"] = r.abschied_ab
             # Zentral verwaltet: Zugangsdaten nicht doppelt ablegen
             if self._zentral_tx_konto(mount) and self._ist_hauptserver(r.server, r.port):
                 row.pop("password")
@@ -3166,8 +3192,15 @@ class TXServer:
     # kommt." -- blieb als Erzaehlung unbeantwortet).
     _KOMMT_SCHLUSS = re.compile(r",\s*(?:so\s+)?komm(?:t|en)\s*$")
 
+    # Gruss an ihn ist eine Ansprache, auch in der dritten Person (22.12.
+    # NRWFUNK: "Ich gruesse auch den Robert in Geseke ..." blieb als Erzaehlung
+    # liegen). Nicht: "Gruesse von Robert" / "vom Robert".
+    _GRUSS_AN_NAME = re.compile(r"\b(?:grüß|grüss|gruß|gruss)\w*(?:\s+(?!von\b|vom\b)\w+){0,4}\s*$")
+
     def _nur_erwaehnt(self, low: str, m) -> bool:
         anfang = max(low.rfind(z, 0, m.start()) for z in ".!?")
+        if self._GRUSS_AN_NAME.search(low[anfang + 1:m.start()]):
+            return False
         besitz = self._BESITZ_VOR_NAME.search(low[anfang + 1:m.start()])
         if besitz and not (besitz.group(0).startswith("mein")
                            and self._KOSENAME_NACH.match(low[m.end():])):
@@ -3208,7 +3241,8 @@ class TXServer:
             # Schon 1 Wort danach reicht ("Robert, sprech") -- ist das alles,
             # greift unten die Kurzruf-Sperre. Name als LETZTES Wort ohne
             # Frage/Gruss ist das Muster des Spassvogels.
-            if danach >= 1 or self._GRUSS_VOR_NAME.search(low[:m.start()]):
+            if (danach >= 1 or self._GRUSS_VOR_NAME.search(low[:m.start()])
+                    or self._GRUSS_AN_NAME.search(low[:m.start()])):
                 echt = True
         if not echt:
             return "angehaengt"
@@ -15857,6 +15891,8 @@ class TXServer:
             d["fremd"] = not self._ist_hauptserver(r.server, r.port)
             d["relay"] = r.relay
             d["frn_land"], d["frn_stadt"], d["frn_band"] = r.land, r.stadt, r.band
+            d["eintritt_gruss"] = r.eintritt_gruss
+            d["abschied_text"], d["abschied_nach"] = r.abschied_text, r.abschied_nach
             result.append(d)
         return web.json_response({"rooms": result,
                                   "hauptserver": f"{self.args.frn_server}:{self.args.frn_port}"})
@@ -15957,6 +15993,7 @@ class TXServer:
                             await asyncio.wait_for(room.ensure_connected(), timeout=20)
                             gemeldet.pop(mount, None)
                             log.info("Relay %s: TX-Verbindung steht (empfängt für den Stream)", mount)
+                            self._eintritt_planen(room)
                         except Exception as e:
                             if time.time() - gemeldet.get(mount, 0) > 600:
                                 gemeldet[mount] = time.time()
@@ -15967,6 +16004,85 @@ class TXServer:
             except Exception as e:
                 log.warning("Relay-Schleife: %s", e)
             await asyncio.sleep(10)
+
+    def _eintritt_planen(self, room: "FRNTXRoom") -> None:
+        rooms = (self.cfg.get("voice", {}).get("bot", {}) or {}).get("rooms") or []
+        if rooms and room.name not in rooms:
+            return
+        if room.abschied_ab and room.abschied_text:
+            a = getattr(room, "_abschied_task", None)
+            if a is None or a.done():
+                room._abschied_task = asyncio.create_task(self._abschied_warten(room))
+        text = room.eintritt_gruss
+        if not text or text == room.eintritt_gesagt:
+            return
+        t = getattr(room, "_eintritt_task", None)
+        if t is None or t.done():
+            room._eintritt_task = asyncio.create_task(self._eintritt_senden(room, text))
+
+    async def _eintritt_senden(self, room: "FRNTXRoom", text: str) -> None:
+        # Erst den Stream andocken lassen, damit die Begruessung auch im
+        # Livestream/Archiv landet; dann in der naechsten Funkpause.
+        await asyncio.sleep(20)
+        tok = _BOT_RAUM.set(room.name)
+        try:
+            ok = await self._spontan_senden(room, room.name, text, "Begrüßung beim Betreten",
+                                            warten_s=900)
+        finally:
+            _BOT_RAUM.reset(tok)
+        if ok:
+            room.eintritt_gesagt = text
+            if room.abschied_text:
+                room.abschied_ab = time.time()
+                room._abschied_task = asyncio.create_task(self._abschied_warten(room))
+            self._save_rooms()
+        else:
+            log.info("[%s] Begrüßung beim Betreten nicht gesendet (kein freier Kanal/aus)", room.name)
+
+    async def _abschied_warten(self, room: "FRNTXRoom") -> None:
+        """Nach abschied_nach eigenen Spruechen seit der Begruessung den
+        Abschied sagen und den Raum auf "nur auf Ansprache" stellen."""
+        grenze = time.time() + 6 * 3600
+        while time.time() < grenze and room.abschied_ab:
+            await asyncio.sleep(5)
+            if room.name not in {r.name for r in self.rooms.values()}:
+                return
+            gesagt = len({round(t0, 1) for t0, _t1, _x in self._bot_own_tx.get(room.name, [])
+                          if t0 > room.abschied_ab})
+            if gesagt < room.abschied_nach:
+                continue
+            # Laeuft noch ein Wortwechsel? Dann die naechste Pause abwarten.
+            if time.time() - self._bot_last_reply.get(room.name, 0.0) < 20:
+                continue
+            tok = _BOT_RAUM.set(room.name)
+            try:
+                ok = await self._spontan_senden(room, room.name, room.abschied_text,
+                                                "Abschied in den Hintergrund", warten_s=600)
+            finally:
+                _BOT_RAUM.reset(tok)
+            if not ok:
+                continue
+            room.abschied_ab = 0.0
+            self._save_rooms()
+            self._raum_nur_ansprache(room.name)
+            return
+        if room.abschied_ab:
+            room.abschied_ab = 0.0      # nach 6 h ohne genug Sprueche: vergessen
+            self._save_rooms()
+
+    def _raum_nur_ansprache(self, raum: str) -> None:
+        def setzen(v):
+            v.setdefault("bot", {}).setdefault("raeume", {}).setdefault(raum, {})["only_when_addressed"] = True
+        setzen(self.cfg.setdefault("voice", {}))
+        try:
+            if self.args.config:
+                p = Path(self.args.config)
+                disk = json.loads(p.read_text(encoding="utf-8"))
+                setzen(disk.setdefault("voice", {}))
+                _cfg_atomar(p, disk)
+            log.info("[%s] im Hintergrund: ab jetzt nur auf Ansprache", raum)
+        except Exception as e:
+            log.warning("[%s] nur-auf-Ansprache nicht gespeichert: %s", raum, e)
 
     async def _relay_leser(self, room: "FRNTXRoom", reader, writer):
         """Ein Stream-Prozess liest mit. Zuerst die letzte Teilnehmerliste,
@@ -16055,6 +16171,24 @@ class TXServer:
                     await room.disconnect()
         if geaendert:
             self._save_rooms()
+        if "abschied_text" in body:
+            g = re.sub(r"\s+", " ", str(body.get("abschied_text") or "")).strip()[:400]
+            try:
+                n = max(1, min(50, int(body.get("abschied_nach") or room.abschied_nach)))
+            except (TypeError, ValueError):
+                n = room.abschied_nach
+            if (g, n) != (room.abschied_text, room.abschied_nach):
+                room.abschied_text, room.abschied_nach = g, n
+                if not g:
+                    room.abschied_ab = 0.0
+                self._save_rooms()
+                meldungen.append(f"Abschied nach {n} Sprüchen " + ("gesetzt" if g else "aus"))
+        if "eintritt_gruss" in body:
+            g = re.sub(r"\s+", " ", str(body.get("eintritt_gruss") or "")).strip()[:400]
+            if g != room.eintritt_gruss:
+                room.eintritt_gruss = g
+                self._save_rooms()
+                meldungen.append("Begrüßung beim Betreten " + ("gesetzt" if g else "aus"))
         alt_angaben = (room.land, room.stadt, room.band)
         self._anmeldeangaben_setzen(room, body)
         if (room.land, room.stadt, room.band) != alt_angaben:
@@ -16068,6 +16202,8 @@ class TXServer:
             self._save_rooms()
             meldungen.append("ein Konto (Empfang über TX-Verbindung)" if room.relay
                              else "eigenes Stream-Konto")
+            if room.relay:
+                room.eintritt_gesagt = ""      # neu betreten -> neu begruessen
             if not room.relay and not room._tx_lock.locked():
                 await room.disconnect()
         stream = body.get("stream")
@@ -16132,6 +16268,7 @@ class TXServer:
             callsign=callsign or f"TX-{mount.title()}")
         room.relay = bool(body.get("relay"))
         self._anmeldeangaben_setzen(room, body)
+        room.eintritt_gruss = re.sub(r"\s+", " ", str(body.get("eintritt_gruss") or "")).strip()[:400]
         self._set_room_callback(room)
         self.rooms[mount] = room
         self._save_rooms()
