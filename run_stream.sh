@@ -37,7 +37,18 @@ echo "[$(date)] Starting stream: room='${ROOM}' mount='/${MOUNT}.mp3' record=${E
 while true; do
     # Zentrale Konten (konten.json + FRNPasswd.xml) haben Vorrang vor den
     # Aufrufparametern; bei jedem Neuverbinden neu gelesen (2026-11-09).
-    if KONTO="$(python3 "${SCRIPT_DIR}/frn_konten.py" env stream "${MOUNT}" 2>/dev/null)"; then
+    # Gilt nur fuer den eigenen FRN-Server: Raeume auf einem fremden Server
+    # (FRN_SERVER in env.<mount>, 22.12.) nehmen ihr Konto aus der env-Datei.
+    case "${FRN_SERVER}" in localhost|127.0.0.1|::1) ZENTRAL=1 ;; *) ZENTRAL=0 ;; esac
+    # Ein Konto (22.12.): FRN_RELAY = Unix-Socket des TX-Servers, dessen
+    # TX-Verbindung auch empfaengt -- kein eigenes Stream-Konto, kein Login.
+    RELAY_ARGS=()
+    if [ -n "${FRN_RELAY:-}" ]; then
+        ZENTRAL=0
+        RELAY_ARGS=(--relay "${FRN_RELAY}")
+        EMAIL=""; PASSWORD=""
+    fi
+    if [ "${ZENTRAL}" = 1 ] && KONTO="$(python3 "${SCRIPT_DIR}/frn_konten.py" env stream "${MOUNT}" 2>/dev/null)"; then
         eval "${KONTO}"
         CALLSIGN="${FRN_CALLSIGN}"; EMAIL="${FRN_EMAIL}"; PASSWORD="${FRN_PASSWORD}"
         echo "[$(date)] Konto aus zentraler Verwaltung: '${CALLSIGN}' <${EMAIL}>" >&2
@@ -52,6 +63,7 @@ while true; do
         --email "${EMAIL}" \
         --password "${PASSWORD}" \
         --callsign "${CALLSIGN}" \
+        "${RELAY_ARGS[@]}" \
         ${RECORD_FLAG} \
     | ffmpeg -hide_banner -loglevel warning \
         -f s16le -ar 8000 -ac 1 -i pipe:0 \
@@ -63,6 +75,11 @@ while true; do
         -f mp3 "${ICECAST_URL}" \
     || true
 
-    echo "[$(date)] Stream '${ROOM}' disconnected, restarting in 45s..." >&2
-    sleep 45
+    if [ -n "${FRN_RELAY:-}" ]; then
+        echo "[$(date)] Stream '${ROOM}' (Relay) getrennt, neu in 10s..." >&2
+        sleep 10
+    else
+        echo "[$(date)] Stream '${ROOM}' disconnected, restarting in 45s..." >&2
+        sleep 45
+    fi
 done

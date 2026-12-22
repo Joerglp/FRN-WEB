@@ -449,6 +449,17 @@ class FRNTXRoom:
         self._recorder        = None    # SessionRecorder (gesetzt nach load_config)
         self.on_message       = None    # callback(sender, text, room_name)
         self.on_rx_audio      = None    # callback(room_name) je Audiopaket (Vorwaermen)
+        # Ein Konto (22.12.): relay=True -> die Verbindung steht dauerhaft und
+        # reicht alles Empfangene an frn-stream@<mount> weiter (Unix-Socket).
+        self.relay            = False
+        # Anmeldeangaben: ein Server mit Sysman prueft sie gegen die
+        # Registrierung (cbfunk 22.12.: abweichend -> AL=BLOCK). Eigener
+        # Server: die bisherigen Werte.
+        self.land             = "DE"
+        self.stadt            = "Stream"
+        self.band             = "0"
+        self._relay_ziele: set = set()  # asyncio.StreamWriter der Stream-Prozesse
+        self._relay_liste     = b""     # letzte rohe Teilnehmerliste fuer neue Leser
         try:
             self._gsm_dec = GSMDecoder()
         except RuntimeError as e:
@@ -485,10 +496,10 @@ class FRNTXRoom:
                     f"<PW>{self.password}</PW>"
                     f"<ON>{self.callsign}</ON>"
                     f"<CL>{FRN_TYPE_PC_ONLY}</CL>"
-                    f"<BC>0</BC>"
+                    f"<BC>{self.band}</BC>"
                     f"<DS>WebTX</DS>"
-                    f"<NN>DE</NN>"
-                    f"<CT>Stream</CT>"
+                    f"<NN>{self.land}</NN>"
+                    f"<CT>{self.stadt}</CT>"
                     f"<NT>{self.name}</NT>"
                     f"\r\n"
                 )
@@ -725,6 +736,24 @@ class FRNTXRoom:
             buf = buf[idx + 2:]
         return buf
 
+    def _relay(self, teil: bytes):
+        """Ganze Protokolleinheiten an die Stream-Prozesse weitergeben."""
+        for w in list(self._relay_ziele):
+            try:
+                if w.is_closing() or w.transport.get_write_buffer_size() > 1_000_000:
+                    self._relay_ziele.discard(w)
+                    w.close()
+                    continue
+                w.write(teil)
+            except Exception:
+                self._relay_ziele.discard(w)
+
+    def _relay_eigener_ton(self, wav49: bytes):
+        """Eigene Sendung: der FRN-Server schickt sie uns nicht zurueck, der
+        Stream soll sie aber haben (Zuhoerer, Archiv). Index 0xFFFF = "@tx"."""
+        if self._relay_ziele and len(wav49) == AUDIO_PACKET_SIZE:
+            self._relay(bytes([MARKER_SOUND]) + b"\xff\xff" + wav49)
+
     async def _reader_loop(self):
         buf = b""
         reader = self._reader
@@ -743,6 +772,7 @@ class FRNTXRoom:
                 while progress and buf:
                     progress = False
                     marker = buf[0]
+                    vorher = buf
 
                     if marker == MARKER_KEEPALIVE:          # 0x00 — single byte
                         buf = buf[1:]
@@ -834,6 +864,13 @@ class FRNTXRoom:
                     else:
                         buf = buf[1:]                       # skip truly unknown byte
                         progress = True
+
+                    if progress and (self.relay or self._relay_ziele):
+                        teil = vorher[:len(vorher) - len(buf)]
+                        if marker == MARKER_CLIENTS:
+                            self._relay_liste = teil
+                        if self._relay_ziele:
+                            self._relay(teil)
 
         except asyncio.CancelledError:
             pass
@@ -1004,6 +1041,7 @@ class FRNTXRoom:
             self._pcm_buf = self._pcm_buf[PCM_PACKET_BYTES:]
             wav49 = self._encoder.encode_packet(packet_pcm)
             self._writer.write(b"TX1\r\n" + wav49)
+            self._relay_eigener_ton(wav49)
             await self._writer.drain()
 
     async def end_tx(self):
@@ -1396,7 +1434,10 @@ class TXServer:
         with open(path) as f:
             data = json.load(f)
         for r in data.get("rooms", []):
-            k = self._zentral_tx_konto(r["mount"])
+            # Zentrale Konten gelten nur auf dem eigenen FRN-Server
+            k = (self._zentral_tx_konto(r["mount"])
+                 if self._ist_hauptserver(r.get("frn_server", self.args.frn_server),
+                                          r.get("frn_port", self.args.frn_port)) else None)
             room = FRNTXRoom(
                 name       = r["name"],
                 frn_server = r.get("frn_server", self.args.frn_server),
@@ -1405,6 +1446,8 @@ class TXServer:
                 password   = k["password"] if k else r.get("password", ""),
                 callsign   = k["name"] if k else r["callsign"],
             )
+            room.relay = bool(r.get("relay"))
+            self._anmeldeangaben_setzen(room, r)
             self._set_room_callback(room)
             self.rooms[r["mount"]] = room
         log.info("Configured %d rooms: %s", len(self.rooms), list(self.rooms))
@@ -1432,6 +1475,17 @@ class TXServer:
             f.write("\n")
         Path(self._users_path).chmod(0o600)   # Passwort-Hashes: nicht world-readable
 
+    # (Feld in tx_rooms.json, Attribut, Standard)
+    _ANMELDEANGABEN = (("frn_land", "land", "DE"), ("frn_stadt", "stadt", "Stream"),
+                       ("frn_band", "band", "0"))
+
+    def _anmeldeangaben_setzen(self, room: "FRNTXRoom", quelle: dict) -> None:
+        for feld, attr, _std in self._ANMELDEANGABEN:
+            v = quelle.get(feld)
+            if isinstance(v, str) and v.strip():
+                # keine Tag-Klammern/Zeilenumbrueche in die Protokollzeile
+                setattr(room, attr, re.sub(r"[<>\r\n]", "", v.strip())[:60])
+
     @staticmethod
     def _zentral_tx_konto(mount: str) -> dict | None:
         """TX-Konto aus der zentralen Kontenliste (konten.json), sonst None."""
@@ -1450,8 +1504,13 @@ class TXServer:
             row = {"mount": mount, "name": r.name, "callsign": r.callsign,
                    "email": r.email, "password": r.password,
                    "frn_server": r.server, "frn_port": r.port}
+            if r.relay:
+                row["relay"] = True
+            for feld, attr, std in self._ANMELDEANGABEN:
+                if getattr(r, attr) != std:
+                    row[feld] = getattr(r, attr)
             # Zentral verwaltet: Zugangsdaten nicht doppelt ablegen
-            if self._zentral_tx_konto(mount):
+            if self._zentral_tx_konto(mount) and self._ist_hauptserver(r.server, r.port):
                 row.pop("password")
                 row["konto"] = "zentral (konten.json)"
             rows.append(row)
@@ -1459,6 +1518,7 @@ class TXServer:
         with open(self._rooms_path, "w") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.write("\n")
+        Path(self._rooms_path).chmod(0o600)   # enthaelt Passwoerter fremder Server
 
     # ── Token management ───────────────────────────────────────────────────
 
@@ -15786,9 +15846,252 @@ class TXServer:
         result = []
         for mount, r in self.rooms.items():
             d = r.to_dict()
+            d.pop("password", None)
             d["mount"] = mount
+            env = self._stream_env_lesen(mount)
+            d["stream"] = env is not None
+            d["stream_server"] = ((env or {}).get("FRN_SERVER") or "localhost") if env is not None else ""
+            d["stream_port"] = int((env or {}).get("FRN_PORT") or 10024) if env is not None else 0
+            d["stream_aktiv"] = (await self._systemctl("is-active", "--quiet",
+                                                       f"frn-stream@{mount}") == "") if env is not None else False
+            d["fremd"] = not self._ist_hauptserver(r.server, r.port)
+            d["relay"] = r.relay
+            d["frn_land"], d["frn_stadt"], d["frn_band"] = r.land, r.stadt, r.band
             result.append(d)
-        return web.json_response({"rooms": result})
+        return web.json_response({"rooms": result,
+                                  "hauptserver": f"{self.args.frn_server}:{self.args.frn_port}"})
+
+    # ── Zweiter FRN-Server (22.12.): Raeume auf anderen Servern ─────────────
+    # TX ging schon je Raum (frn_server/frn_port in tx_rooms.json). Fuer den
+    # Empfang (Icecast-Stream, Aufnahme, Robert) braucht jeder Raum seinen
+    # frn-stream@<mount>-Dienst; dessen env-Datei bekommt Server und Port.
+
+    _STREAM_DIR = Path(__file__).parent
+
+    def _ist_hauptserver(self, server: str, port) -> bool:
+        lokal = {"localhost", "127.0.0.1", "::1"}
+        a, b = (server or "").strip().lower(), (self.args.frn_server or "").strip().lower()
+        gleich = a == b or (a in lokal and b in lokal)
+        return gleich and int(port or 0) == int(self.args.frn_port or 0)
+
+    def _stream_env_pfad(self, mount: str) -> Path:
+        return self._STREAM_DIR / f"env.{mount}"
+
+    def _stream_env_lesen(self, mount: str) -> dict | None:
+        p = self._stream_env_pfad(mount)
+        if not p.exists():
+            return None
+        env = {}
+        try:
+            for z in p.read_text(encoding="utf-8").splitlines():
+                z = z.strip()
+                if not z or z.startswith("#") or "=" not in z:
+                    continue
+                k, _, v = z.partition("=")
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] == '"':
+                    v = v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+                env[k.strip()] = v
+        except Exception as e:
+            log.warning("env.%s nicht lesbar: %s", mount, e)
+        return env
+
+    def _stream_env_schreiben(self, mount: str, env: dict) -> None:
+        def q(v):
+            v = str(v).replace("\n", " ").replace("\r", " ")
+            return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        reihenfolge = ["FRN_ROOM", "FRN_MOUNT", "FRN_SERVER", "FRN_PORT",
+                       "FRN_CALLSIGN", "FRN_EMAIL", "FRN_PASSWORD"]
+        keys = [k for k in reihenfolge if env.get(k) not in (None, "")]
+        keys += [k for k in env if k not in reihenfolge and env[k] not in (None, "")]
+        text = "".join(f"{k}={q(env[k])}\n" for k in keys)
+        p = self._stream_env_pfad(mount)
+        tmp = p.with_name(p.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+
+    _RELAY_DIR = Path("/run/frn-relay")
+
+    def _relay_pfad(self, mount: str) -> Path:
+        return self._RELAY_DIR / f"{mount}.sock"
+
+    async def _relay_loop(self):
+        """Ein Konto (22.12.): fuer Raeume mit relay=True den Unix-Socket
+        bereitstellen, an dem frn-stream@<mount> mitliest, und die
+        TX-Verbindung dauerhaft halten (sonst hoert der Stream nichts)."""
+        server = self.__dict__.setdefault("_relay_server", {})
+        gemeldet: dict = {}
+        while True:
+            try:
+                for mount in [m for m in server if m not in self.rooms or not self.rooms[m].relay]:
+                    srv = server.pop(mount)
+                    srv.close()
+                    try:
+                        self._relay_pfad(mount).unlink()
+                    except FileNotFoundError:
+                        pass
+                    room = self.rooms.get(mount)
+                    if room:
+                        for w in list(room._relay_ziele):
+                            w.close()
+                        room._relay_ziele.clear()
+                for mount, room in list(self.rooms.items()):
+                    if not room.relay:
+                        continue
+                    if mount not in server:
+                        self._RELAY_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+                        pfad = self._relay_pfad(mount)
+                        try:
+                            pfad.unlink()
+                        except FileNotFoundError:
+                            pass
+                        server[mount] = await asyncio.start_unix_server(
+                            lambda r, w, room=room: self._relay_leser(room, r, w), path=str(pfad))
+                        os.chmod(pfad, 0o600)
+                        log.info("Relay %s: Socket %s bereit", mount, pfad)
+                    if not room._connected and not room._tx_lock.locked():
+                        try:
+                            await asyncio.wait_for(room.ensure_connected(), timeout=20)
+                            gemeldet.pop(mount, None)
+                            log.info("Relay %s: TX-Verbindung steht (empfängt für den Stream)", mount)
+                        except Exception as e:
+                            if time.time() - gemeldet.get(mount, 0) > 600:
+                                gemeldet[mount] = time.time()
+                                log.warning("Relay %s: Verbindung zu %s:%s fehlgeschlagen: %s",
+                                            mount, room.server, room.port, e)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("Relay-Schleife: %s", e)
+            await asyncio.sleep(10)
+
+    async def _relay_leser(self, room: "FRNTXRoom", reader, writer):
+        """Ein Stream-Prozess liest mit. Zuerst die letzte Teilnehmerliste,
+        damit er die Sender gleich zuordnen kann."""
+        if room._relay_liste:
+            writer.write(room._relay_liste)
+        room._relay_ziele.add(writer)
+        log.info("Relay %s: Stream liest mit (%d)", room.name, len(room._relay_ziele))
+        try:
+            while await reader.read(4096):
+                pass            # der Stream sendet im Relay-Modus nichts
+        except Exception:
+            pass
+        finally:
+            room._relay_ziele.discard(writer)
+            writer.close()
+
+    async def _stream_einrichten(self, mount: str, name: str, server: str, port: int,
+                                 email: str = "", password: str = "", callsign: str = "",
+                                 relay: bool = False) -> str:
+        env = self._stream_env_lesen(mount) or {}
+        env.update({"FRN_ROOM": name, "FRN_MOUNT": mount})
+        if not env.get("ICECAST_PASS"):
+            # ohne: Icecast lehnt den Stream mit 401 ab (NRWFUNK 22.12.)
+            pw = (self.cfg.get("icecast") or {}).get("source_password") or ""
+            if pw:
+                env["ICECAST_PASS"] = pw
+        if relay:
+            # Ein Konto: kein eigenes Stream-Konto mehr, Zugangsdaten raus
+            env["FRN_RELAY"] = str(self._relay_pfad(mount))
+            for k in ("FRN_EMAIL", "FRN_PASSWORD", "FRN_CALLSIGN"):
+                env.pop(k, None)
+            email = password = ""
+        else:
+            env.pop("FRN_RELAY", None)
+        if self._ist_hauptserver(server, port):
+            env.pop("FRN_SERVER", None)
+            env.pop("FRN_PORT", None)
+        else:
+            env["FRN_SERVER"], env["FRN_PORT"] = server, str(int(port))
+        if email and password:
+            env.update({"FRN_EMAIL": email, "FRN_PASSWORD": password,
+                        "FRN_CALLSIGN": callsign or f"Stream-{mount}"})
+        self._stream_env_schreiben(mount, env)
+        fehler = await self._systemctl("enable", f"frn-stream@{mount}")
+        fehler = fehler or await self._systemctl("restart", f"frn-stream@{mount}")
+        log.info("Stream %s → %s:%s %s", mount, server, port, fehler or "gestartet")
+        return fehler
+
+    async def handle_admin_rooms_update(self, request):
+        """PUT /api/admin/rooms/{mount}: FRN-Server/Port eines Raums aendern,
+        Empfang (Stream) ein-/ausschalten, eigenes Stream-Konto setzen."""
+        _, err = await self._require_admin(request)
+        if err:
+            return err
+        mount = request.match_info["mount"]
+        room = self.rooms.get(mount)
+        if not room:
+            return web.json_response({"error": "not found"}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "bad request"}, status=400)
+        srv = str(body.get("frn_server") or room.server).strip()
+        try:
+            port = int(body.get("frn_port") or room.port)
+            if not 1 <= port <= 65535:
+                raise ValueError
+        except (TypeError, ValueError):
+            return web.json_response({"error": "Ungültiger Port"}, status=400)
+        if not re.match(r"^[A-Za-z0-9.:\[\]_-]+$", srv):
+            return web.json_response({"error": "Ungültiger Server"}, status=400)
+        geaendert = server_neu = (srv, port) != (room.server, room.port)
+        meldungen = []
+        if geaendert:
+            room.server, room.port = srv, port
+            await room.disconnect()
+            meldungen.append(f"TX → {srv}:{port}")
+        for feld in ("email", "password", "callsign"):
+            v = str(body.get(feld) or "").strip()
+            if v and v != getattr(room, feld) and not (self._zentral_tx_konto(mount)
+                          and self._ist_hauptserver(room.server, room.port)):
+                setattr(room, feld, re.sub(r"[<>\r\n]", "", v) if feld == "callsign" else v)
+                geaendert = True
+                if not room._tx_lock.locked():
+                    await room.disconnect()
+        if geaendert:
+            self._save_rooms()
+        alt_angaben = (room.land, room.stadt, room.band)
+        self._anmeldeangaben_setzen(room, body)
+        if (room.land, room.stadt, room.band) != alt_angaben:
+            self._save_rooms()
+            await room.disconnect()
+            meldungen.append(f"Anmeldung: {room.land} / {room.stadt} / {room.band}")
+        relay_neu = False
+        if "relay" in body and bool(body["relay"]) != room.relay:
+            room.relay = bool(body["relay"])
+            relay_neu = True
+            self._save_rooms()
+            meldungen.append("ein Konto (Empfang über TX-Verbindung)" if room.relay
+                             else "eigenes Stream-Konto")
+            if not room.relay and not room._tx_lock.locked():
+                await room.disconnect()
+        stream = body.get("stream")
+        s_mail = str(body.get("stream_email") or "").strip()
+        s_pw = str(body.get("stream_password") or "").strip()
+        s_cs = str(body.get("stream_callsign") or "").strip()
+        hat_env = self._stream_env_lesen(mount) is not None
+        if stream is False and hat_env:
+            fehler = await self._systemctl("disable", "--now", f"frn-stream@{mount}")
+            p = self._stream_env_pfad(mount)
+            bak = Path("/opt/FRN/backups") / f"env.{mount}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+            try:
+                shutil.move(str(p), str(bak))
+                os.chmod(bak, 0o600)
+            except Exception as e:
+                fehler = fehler or str(e)
+            meldungen.append(f"Empfang aus{': ' + fehler if fehler else ''}")
+        elif stream is True or (hat_env and (server_neu or s_mail or relay_neu)):
+            fehler = await self._stream_einrichten(mount, room.name, room.server, room.port,
+                                                  s_mail, s_pw, s_cs, relay=room.relay)
+            meldungen.append(f"Empfang {room.server}:{room.port}"
+                             f"{': ' + fehler if fehler else ' neu gestartet'}")
+        log.info("Admin: Raum %s geändert: %s", mount, "; ".join(meldungen) or "nichts")
+        return web.json_response({"ok": True, "meldungen": meldungen})
 
     async def handle_admin_rooms_create(self, request):
         _, err = await self._require_admin(request)
@@ -15815,16 +16118,35 @@ class TXServer:
                 {"error": "mount: only a-z, 0-9, _ and - allowed"}, status=400)
         if mount in self.rooms:
             return web.json_response({"error": f"mount '{mount}' already exists"}, status=409)
+        if any(r.name.lower() == name.lower() for r in self.rooms.values()):
+            return web.json_response(
+                {"error": f"Raumname '{name}' gibt es schon (Namen müssen eindeutig sein, "
+                          "auch über verschiedene FRN-Server)"}, status=409)
+        frn_srv = str(frn_srv or self.args.frn_server).strip()
+        if not re.match(r"^[A-Za-z0-9.:\[\]_-]+$", frn_srv) or not 1 <= frn_port <= 65535:
+            return web.json_response({"error": "Ungültiger Server/Port"}, status=400)
 
         room = FRNTXRoom(
             name=name, frn_server=frn_srv, frn_port=frn_port,
             email=email, password=password,
             callsign=callsign or f"TX-{mount.title()}")
+        room.relay = bool(body.get("relay"))
+        self._anmeldeangaben_setzen(room, body)
         self._set_room_callback(room)
         self.rooms[mount] = room
         self._save_rooms()
-        log.info("Admin: created room '%s' → /%s", name, mount)
-        return web.json_response({"ok": True})
+        log.info("Admin: created room '%s' → /%s (%s:%s)%s", name, mount, frn_srv, frn_port,
+                 " ein Konto (Relay)" if room.relay else "")
+        fehler = ""
+        if body.get("stream", True):
+            # Eigenes Stream-Konto: FRN laesst ein Konto nur einmal zu (AL=BLOCK).
+            fehler = await self._stream_einrichten(
+                mount, name, frn_srv, frn_port,
+                str(body.get("stream_email") or "").strip(),
+                str(body.get("stream_password") or "").strip(),
+                str(body.get("stream_callsign") or "").strip(),
+                relay=room.relay)
+        return web.json_response({"ok": True, "stream_fehler": fehler})
 
     async def handle_admin_rooms_delete(self, request):
         _, err = await self._require_admin(request)
@@ -15836,6 +16158,14 @@ class TXServer:
         room = self.rooms.pop(mount)
         asyncio.create_task(room.disconnect())
         self._save_rooms()
+        if self._stream_env_lesen(mount) is not None:
+            await self._systemctl("disable", "--now", f"frn-stream@{mount}")
+            bak = Path("/opt/FRN/backups") / f"env.{mount}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+            try:
+                shutil.move(str(self._stream_env_pfad(mount)), str(bak))
+                os.chmod(bak, 0o600)
+            except Exception as e:
+                log.warning("env.%s nicht verschoben: %s", mount, e)
         log.info("Admin: deleted room '%s'", mount)
         return web.json_response({"ok": True})
 
@@ -15922,7 +16252,7 @@ class TXServer:
             elif rolle == "tx":
                 room = self.rooms.get(mount)
                 k = self._zentral_tx_konto(mount)
-                if room and k:
+                if room and k and self._ist_hauptserver(room.server, room.port):
                     room.email, room.password, room.callsign = k["email"], k["password"], k["name"]
                     await room.disconnect()
                     self._save_rooms()
@@ -17450,6 +17780,7 @@ class TXServer:
         self._telegram_task = asyncio.create_task(self._telegram_loop())
         self._suchhinweis_task = asyncio.create_task(self._suchhinweis_vorbereiten())
         self._stoerung_task = asyncio.create_task(self._stoerung_loop())
+        self._relay_task = asyncio.create_task(self._relay_loop())
 
     def build_app(self) -> web.Application:
         app = web.Application(middlewares=[self.cors_middleware])
@@ -17502,6 +17833,7 @@ class TXServer:
         app.router.add_get   ("/api/admin/rooms",         self.handle_admin_rooms_list)
         app.router.add_post  ("/api/admin/rooms",         self.handle_admin_rooms_create)
         app.router.add_delete("/api/admin/rooms/{mount}", self.handle_admin_rooms_delete)
+        app.router.add_put   ("/api/admin/rooms/{mount}", self.handle_admin_rooms_update)
         app.router.add_get   ("/api/admin/konten",            self.handle_admin_konten)
         app.router.add_get   ("/api/admin/spielwiese",        self.handle_admin_spielwiese)
         app.router.add_post  ("/api/admin/spielwiese",        self.handle_admin_spielwiese)

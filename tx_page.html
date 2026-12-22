@@ -1414,11 +1414,39 @@ body { transition: margin .25s ease; }
         <thead>
           <tr>
             <th>Mount</th><th>Raumname</th>
-            <th>Callsign</th><th>FRN-Server</th><th></th>
+            <th>Callsign</th><th>FRN-Server</th><th>Empfang</th><th></th>
           </tr>
         </thead>
         <tbody id="rooms-tbody"></tbody>
       </table>
+
+      <div class="adm-card" id="room-edit-card" style="display:none">
+        <div class="adm-card-title">✎ Raum <code id="re-mount"></code> ändern</div>
+        <div class="adm-card-sub">Ein Raum kann auf einem anderen FRN-Server liegen als dem eigenen – so ist das Gateway
+          mit mehreren Servern gleichzeitig verbunden. Auf einem fremden Server gelten die zentralen Konten nicht:
+          dort braucht es ein dort registriertes Konto. Mit „Ein Konto“ reicht dieses für Senden und Empfang.</div>
+        <div class="adm-fields">
+          <div class="form-field"><label>FRN-Server</label><input type="text" id="re-server" autocomplete="off"></div>
+          <div class="form-field"><label>FRN-Port</label><input type="number" id="re-port" min="1" max="65535"></div>
+          <div class="form-field"><label>TX-E-Mail <small>leer = unverändert</small></label><input type="text" id="re-email" autocomplete="off"></div>
+          <div class="form-field"><label>TX-Passwort <small>leer = unverändert</small></label><input type="password" id="re-password" autocomplete="new-password"></div>
+          <div class="form-field"><label>Callsign <small>wie registriert</small></label><input type="text" id="re-callsign" autocomplete="off"></div>
+          <div class="form-field"><label>Land <small>wie registriert</small></label><input type="text" id="re-land" autocomplete="off"></div>
+          <div class="form-field"><label>Stadt <small>z. B. „Geseke - “</small></label><input type="text" id="re-stadt" autocomplete="off"></div>
+          <div class="form-field"><label>Band/Kanal</label><input type="text" id="re-band" autocomplete="off"></div>
+        </div>
+        <label class="adm-sw"><input type="checkbox" id="re-stream"><span class="adm-sw-text">Empfang (Stream, Archiv, Robert hört mit)</span></label>
+        <label class="adm-sw"><input type="checkbox" id="re-relay" onchange="relayFelder('re')"><span class="adm-sw-text">Ein Konto für Senden und Empfang</span></label>
+        <div class="adm-fields" id="re-stream-konto">
+          <div class="form-field"><label>Stream-E-Mail <small>leer = unverändert</small></label><input type="text" id="re-s-email" autocomplete="off"></div>
+          <div class="form-field"><label>Stream-Passwort</label><input type="password" id="re-s-password" autocomplete="new-password"></div>
+          <div class="form-field"><label>Stream-Callsign</label><input type="text" id="re-s-callsign" autocomplete="off"></div>
+        </div>
+        <div style="margin-top:12px">
+          <button class="btn-save" onclick="saveRoomEdit()">SPEICHERN</button>
+          <button class="btn-save" onclick="document.getElementById('room-edit-card').style.display='none'">ABBRECHEN</button>
+        </div>
+      </div>
 
       <div class="adm-card">
         <div class="adm-card-title">➕ Neuer Raum</div>
@@ -1445,12 +1473,34 @@ body { transition: margin .25s ease; }
         </div>
         <div class="form-field">
           <label>FRN Server</label>
-          <input type="text" id="nr-server" placeholder="localhost">
+          <input type="text" id="nr-server" placeholder="localhost" onchange="nrServerGeaendert()">
         </div>
         <div class="form-field">
           <label>FRN Port</label>
           <input type="number" id="nr-port" placeholder="10024">
         </div>
+        <div class="form-field">
+          <label>Land <small>fremder Server: wie registriert</small></label>
+          <input type="text" id="nr-land" placeholder="DE (fremd z. B. Germany)">
+        </div>
+        <div class="form-field">
+          <label>Stadt <small>z. B. „Geseke - “</small></label>
+          <input type="text" id="nr-stadt" placeholder="Stream">
+        </div>
+        <div class="form-field">
+          <label>Band/Kanal</label>
+          <input type="text" id="nr-band" placeholder="0 (fremd: PC Only)">
+        </div>
+        </div>
+        <label class="adm-sw"><input type="checkbox" id="nr-stream" checked><span class="adm-sw-text">Empfang einrichten (Stream, Archiv, Robert hört mit)</span></label>
+        <label class="adm-sw"><input type="checkbox" id="nr-relay" onchange="relayFelder('nr')"><span class="adm-sw-text">Ein Konto für Senden und Empfang</span></label>
+        <div class="adm-card-sub">Für einen Raum auf einem <b>anderen</b> FRN-Server das dort registrierte Konto oben eintragen und
+          „Ein Konto“ anhaken: die TX-Verbindung bleibt dann dauerhaft im Raum und reicht alles an den Stream weiter,
+          wie bei einem normalen FRN-Client. Ohne Haken braucht der Empfang ein eigenes Konto. Raumnamen müssen eindeutig sein.</div>
+        <div class="adm-fields" id="nr-stream-konto">
+          <div class="form-field"><label>Stream-E-Mail <small>leer = zentrales Konto</small></label><input type="text" id="nr-s-email" autocomplete="off"></div>
+          <div class="form-field"><label>Stream-Passwort</label><input type="password" id="nr-s-password" autocomplete="new-password"></div>
+          <div class="form-field"><label>Stream-Callsign</label><input type="text" id="nr-s-callsign" autocomplete="off"></div>
         </div>
         <div style="margin-top:12px"><button class="btn-save" onclick="addRoom()">RAUM ANLEGEN</button></div>
         <div class="admin-msg" id="msg-rooms"></div>
@@ -5255,8 +5305,10 @@ async function loadRooms() {
       <td><code>${esc(room.mount)}</code></td>
       <td>${esc(room.name)}</td>
       <td><small>${esc(room.callsign)}</small></td>
-      <td><small>${esc(room.frn_server)}:${room.frn_port}</small></td>
-      <td><button class="btn-icon" onclick="deleteRoom(${escJs(room.mount)})">✕</button></td>`;
+      <td><small>${esc(room.frn_server)}:${esc(String(room.frn_port))}${room.fremd ? " 🌐" : ""}</small></td>
+      <td><small>${room.stream ? (room.stream_aktiv ? "🟢 " : "🔴 ") + (room.relay ? "über TX (ein Konto)" : esc(room.stream_server) + ":" + esc(String(room.stream_port))) : "–"}</small></td>
+      <td><button class="btn-icon" title="Ändern" onclick='editRoom(${esc(JSON.stringify(room))})'>✎</button>
+          <button class="btn-icon" onclick="deleteRoom(${escJs(room.mount)})">✕</button></td>`;
     tbody.appendChild(tr);
   });
 }
@@ -5274,7 +5326,15 @@ async function addRoom() {
     showMsg("msg-rooms", "Mount, Name, E-Mail und Passwort erforderlich", "error"); return;
   }
 
-  const body = { mount, name, callsign: cs, email, password: pw };
+  const body = { mount, name, callsign: cs, email, password: pw,
+                 stream: document.getElementById("nr-stream").checked,
+                 relay: document.getElementById("nr-relay").checked,
+                 frn_land: document.getElementById("nr-land").value,
+                 frn_stadt: document.getElementById("nr-stadt").value,
+                 frn_band: document.getElementById("nr-band").value,
+                 stream_email: document.getElementById("nr-s-email").value.trim(),
+                 stream_password: document.getElementById("nr-s-password").value,
+                 stream_callsign: document.getElementById("nr-s-callsign").value.trim() };
   if (srv)  body.frn_server = srv;
   if (port) body.frn_port   = parseInt(port);
 
@@ -5285,12 +5345,69 @@ async function addRoom() {
   });
   const data = await r.json();
   if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
-  showMsg("msg-rooms", `Raum '${mount}' angelegt.`, "ok");
-  ["nr-mount","nr-name","nr-callsign","nr-email","nr-password","nr-server","nr-port"]
+  showMsg("msg-rooms", `Raum '${mount}' angelegt.` + (data.stream_fehler ? ` Empfang: ${data.stream_fehler}` : ""),
+          data.stream_fehler ? "error" : "ok");
+  ["nr-mount","nr-name","nr-callsign","nr-email","nr-password","nr-server","nr-port",
+   "nr-s-email","nr-s-password","nr-s-callsign","nr-land","nr-stadt","nr-band"]
     .forEach(id => document.getElementById(id).value = "");
   loadRooms();
   // Refresh room selector
   fetchRoomsAndShow();
+}
+
+function nrServerGeaendert() {
+  // fremder Server: "Ein Konto" vorschlagen
+  const v = document.getElementById("nr-server").value.trim().toLowerCase();
+  document.getElementById("nr-relay").checked = !!v && !["localhost","127.0.0.1","::1"].includes(v);
+  relayFelder("nr");
+}
+function relayFelder(p) {
+  document.getElementById(p + "-stream-konto").style.display =
+    document.getElementById(p + "-relay").checked ? "none" : "";
+}
+let _roomEdit = null;
+function editRoom(room) {
+  _roomEdit = room;
+  document.getElementById("re-mount").textContent = room.mount;
+  document.getElementById("re-server").value = room.frn_server || "";
+  document.getElementById("re-port").value = room.frn_port || 10024;
+  document.getElementById("re-stream").checked = !!room.stream;
+  document.getElementById("re-relay").checked = !!room.relay;
+  document.getElementById("re-callsign").value = room.callsign || "";
+  document.getElementById("re-land").value = room.frn_land || "";
+  document.getElementById("re-stadt").value = room.frn_stadt || "";
+  document.getElementById("re-band").value = room.frn_band || "";
+  relayFelder("re");
+  ["re-email","re-password","re-s-email","re-s-password","re-s-callsign"]
+    .forEach(id => document.getElementById(id).value = "");
+  const card = document.getElementById("room-edit-card");
+  card.style.display = "";
+  card.scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+async function saveRoomEdit() {
+  if (!_roomEdit) return;
+  const v = id => document.getElementById(id).value.trim();
+  const body = {
+    frn_server: v("re-server"), frn_port: parseInt(v("re-port")) || _roomEdit.frn_port,
+    email: v("re-email"), password: document.getElementById("re-password").value,
+    stream: document.getElementById("re-stream").checked,
+    relay: document.getElementById("re-relay").checked,
+    callsign: v("re-callsign"),
+    frn_land: document.getElementById("re-land").value,
+    frn_stadt: document.getElementById("re-stadt").value,
+    frn_band: document.getElementById("re-band").value,
+    stream_email: v("re-s-email"), stream_password: document.getElementById("re-s-password").value,
+    stream_callsign: v("re-s-callsign"),
+  };
+  if (body.stream === !!_roomEdit.stream && body.stream) delete body.stream;   // nur bei Änderung neu starten
+  const r = await adminFetch(`/api/admin/rooms/${encodeURIComponent(_roomEdit.mount)}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+  const data = await r.json();
+  if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
+  showMsg("msg-rooms", `Raum '${_roomEdit.mount}': ${(data.meldungen || []).join("; ") || "keine Änderung"}`, "ok");
+  document.getElementById("room-edit-card").style.display = "none";
+  loadRooms();
 }
 
 async function deleteRoom(mount) {

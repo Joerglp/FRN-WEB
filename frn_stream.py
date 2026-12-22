@@ -186,6 +186,26 @@ class FRNClient:
         self.connected      = False
         self.last_keepalive = 0
         self.rx_sent        = False
+        self.relay          = False
+
+    # Eigene Sendungen des TX-Servers im Relay-Modus (siehe connect_relay)
+    RELAY_TX_IDX = 0xFFFF
+
+    def connect_relay(self, pfad: str):
+        """Ein Konto fuer Senden und Empfang (22.12.): statt eigener Anmeldung
+        liest der Stream ueber einen Unix-Socket mit, was die TX-Verbindung
+        des TX-Servers vom FRN-Server bekommt -- derselbe Bytestrom, nur ohne
+        Login. Eigene Sendungen fuegt der TX-Server als Tonpakete mit dem
+        Index RELAY_TX_IDX ein. Gesendet wird hier nichts."""
+        log.info("Relay: lese mit ueber %s (Raum '%s')", pfad, self.room)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(10)
+        self.sock.connect(pfad)
+        self.sock.setblocking(False)
+        self.connected = True
+        self.relay = True
+        self.last_keepalive = time.time()
+        self.rx_sent = True
 
     def connect(self):
         log.info("Connecting to %s:%d room '%s'...", self.server, self.port, self.room)
@@ -280,10 +300,11 @@ class FRNClient:
                         # zweiten, direkt sendenden FRN-Client: 23 von 23 Durchgaengen).
                         sender = (self.clients[client_idx - 1]
                                   if 1 <= client_idx <= len(self.clients) else {})
+                        relay_tx = self.relay and client_idx == self.RELAY_TX_IDX
                         resolved = sender.get("ON", "")
                         if debug:
                             log.debug("SOUND idx=%d resolved=%s (nicht gespeichert)", client_idx, resolved)
-                        callsign = self._sender_kennung(sender)
+                        callsign = "@tx" if relay_tx else self._sender_kennung(sender)
                         # Decode each of the 5 WAV49 pairs individually
                         for i in range(WAV49_BLOCKS_PER_PACKET):
                             pair = gsm_data[i * WAV49_BLOCK_SIZE :
@@ -353,6 +374,8 @@ class FRNClient:
     # --- Protocol helpers ---
 
     def _send_raw(self, data):
+        if self.relay:      # Relay: die TX-Verbindung haelt Keepalive und RX0
+            return
         try:
             self.sock.sendall(data)
         except (ConnectionError, OSError) as exc:
@@ -988,8 +1011,10 @@ def main():
     parser.add_argument("--server",      default="localhost")
     parser.add_argument("--port",        type=int, default=10024)
     parser.add_argument("--room",        required=True)
-    parser.add_argument("--email",       required=True)
-    parser.add_argument("--password",    required=True)
+    parser.add_argument("--email",       default="")
+    parser.add_argument("--password",    default="")
+    parser.add_argument("--relay",       default="",
+                        help="Unix-Socket des TX-Servers: mitlesen statt eigener Anmeldung")
     parser.add_argument("--callsign",    default="WebStream")
     parser.add_argument("--description", default="Audio Stream")
     parser.add_argument("--country",     default="DE")
@@ -1067,7 +1092,12 @@ def main():
     )
 
     try:
-        client.connect()
+        if args.relay:
+            client.connect_relay(args.relay)
+        else:
+            if not (args.email and args.password):
+                parser.error("--email und --password noetig (oder --relay)")
+            client.connect()
         client.run(pcm_callback, debug=args.debug,
                    boundary_callback=recorder.cut if recorder else None)
     except (ConnectionError, TimeoutError, OSError) as exc:
