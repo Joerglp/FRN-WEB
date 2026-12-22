@@ -239,6 +239,9 @@ _DATEN = Path(os.environ.get("FRN_DATEN") or Path(__file__).parent)
 # ── FRN protocol constants ──────────────────────────────────────────────────
 FRN_PROTO_VERSION = "2014003"
 FRN_TYPE_PC_ONLY  = "2"
+# Beschreibung wie der aktuelle Java-FRN_Client (V 5.03.3, Build 2026.02.21):
+# "[jCLNT <Version>] " + Description aus frnconsole-default.cfg (22.12.)
+FRN_CLIENT_DS     = "[jCLNT 5.03.3] Java FRN Client (Windows+Linux)"
 MARKER_KEEPALIVE  = 0x00
 MARKER_TX_APPROVE = 0x01
 MARKER_SOUND      = 0x02
@@ -428,6 +431,7 @@ class FRNTXRoom:
         self.email    = email
         self.password = password
         self.callsign = callsign
+        self.aus      = False   # Ausschalter (22.12.): keine Verbindung, kein Senden
 
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -483,6 +487,8 @@ class FRNTXRoom:
         jedes PTT lief bis zum Neustart ins Leere. Parallele Aufrufer bauten
         zudem doppelte Logins auf, und Leser/Keepalive einer alten Verbindung
         ueberlebten den Neuaufbau."""
+        if self.aus:
+            raise RuntimeError(f"Raum {self.name} ist ausgeschaltet")
         if self._connected:
             return
         async with self._connect_lock:
@@ -506,7 +512,7 @@ class FRNTXRoom:
                     f"<ON>{self.callsign}</ON>"
                     f"<CL>{FRN_TYPE_PC_ONLY}</CL>"
                     f"<BC>{self.band}</BC>"
-                    f"<DS>WebTX</DS>"
+                    f"<DS>{FRN_CLIENT_DS}</DS>"
                     f"<NN>{self.land}</NN>"
                     f"<CT>{self.stadt}</CT>"
                     f"<NT>{self.name}</NT>"
@@ -1456,6 +1462,7 @@ class TXServer:
                 callsign   = k["name"] if k else r["callsign"],
             )
             room.relay = bool(r.get("relay"))
+            room.aus = bool(r.get("aus"))
             self._anmeldeangaben_setzen(room, r)
             room.eintritt_gruss = str(r.get("eintritt_gruss") or "").strip()
             room.eintritt_gesagt = str(r.get("eintritt_gesagt") or "").strip()
@@ -1523,6 +1530,8 @@ class TXServer:
                    "frn_server": r.server, "frn_port": r.port}
             if r.relay:
                 row["relay"] = True
+            if r.aus:
+                row["aus"] = True
             for feld, attr, std in self._ANMELDEANGABEN:
                 if getattr(r, attr) != std:
                     row[feld] = getattr(r, attr)
@@ -15890,6 +15899,7 @@ class TXServer:
                                                        f"frn-stream@{mount}") == "") if env is not None else False
             d["fremd"] = not self._ist_hauptserver(r.server, r.port)
             d["relay"] = r.relay
+            d["aus"] = r.aus
             d["frn_land"], d["frn_stadt"], d["frn_band"] = r.land, r.stadt, r.band
             d["eintritt_gruss"] = r.eintritt_gruss
             d["abschied_text"], d["abschied_nach"] = r.abschied_text, r.abschied_nach
@@ -15962,7 +15972,8 @@ class TXServer:
         gemeldet: dict = {}
         while True:
             try:
-                for mount in [m for m in server if m not in self.rooms or not self.rooms[m].relay]:
+                for mount in [m for m in server if m not in self.rooms or not self.rooms[m].relay
+                              or self.rooms[m].aus]:
                     srv = server.pop(mount)
                     srv.close()
                     try:
@@ -15975,7 +15986,7 @@ class TXServer:
                             w.close()
                         room._relay_ziele.clear()
                 for mount, room in list(self.rooms.items()):
-                    if not room.relay:
+                    if not room.relay or room.aus:
                         continue
                     if mount not in server:
                         self._RELAY_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -16226,8 +16237,32 @@ class TXServer:
                                                   s_mail, s_pw, s_cs, relay=room.relay)
             meldungen.append(f"Empfang {room.server}:{room.port}"
                              f"{': ' + fehler if fehler else ' neu gestartet'}")
+        if "aus" in body and bool(body["aus"]) != room.aus:
+            meldungen.append(await self._raum_schalten(mount, room, bool(body["aus"])))
+        elif room.aus and self._stream_env_lesen(mount) is not None:
+            await self._systemctl("disable", "--now", f"frn-stream@{mount}")   # bleibt aus
         log.info("Admin: Raum %s geändert: %s", mount, "; ".join(meldungen) or "nichts")
         return web.json_response({"ok": True, "meldungen": meldungen})
+
+    async def _raum_schalten(self, mount: str, room: "FRNTXRoom", aus: bool) -> str:
+        """Ausschalter (22.12.): aus = vom FRN-Server abmelden, Empfang stoppen
+        (env bleibt fuer das Wiedereinschalten), kein Senden. Ein = Empfang
+        starten, Relay-Schleife verbindet neu und begruesst neu."""
+        room.aus = aus
+        hat_env = self._stream_env_lesen(mount) is not None
+        fehler = ""
+        if aus:
+            room.abschied_ab = 0.0
+            if hat_env:
+                fehler = await self._systemctl("disable", "--now", f"frn-stream@{mount}")
+            await room.disconnect()
+        else:
+            room.eintritt_gesagt = ""          # neu betreten -> neu begruessen
+            if hat_env:
+                fehler = await self._systemctl("enable", "--now", f"frn-stream@{mount}")
+        self._save_rooms()
+        log.info("Admin: Raum %s %s", mount, "AUSGESCHALTET" if aus else "eingeschaltet")
+        return ("Raum aus (abgemeldet)" if aus else "Raum ein") + (f": {fehler}" if fehler else "")
 
     async def handle_admin_rooms_create(self, request):
         _, err = await self._require_admin(request)
@@ -16906,7 +16941,8 @@ class TXServer:
                         room._writer.close()
                     except Exception:
                         pass
-                asyncio.create_task(room.ensure_connected())
+                if not room.aus:
+                    asyncio.create_task(room.ensure_connected())
                 log.info("Raum %s → neu verbinden mit %s:%d%s",
                          mount, new_host, new_port,
                          f" als {new_email}" if new_email else "")

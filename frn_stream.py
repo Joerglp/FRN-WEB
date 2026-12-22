@@ -45,6 +45,7 @@ FRN_PROTO_VERSION = "2014003"
 FRN_TYPE_CROSSLINK = "0"
 FRN_TYPE_GATEWAY   = "1"
 FRN_TYPE_PC_ONLY   = "2"
+FRN_CLIENT_DS      = "[jCLNT 5.03.3] Java FRN Client (Windows+Linux)"   # wie Java-FRN_Client
 
 MARKER_KEEPALIVE   = 0x00
 MARKER_TX_APPROVE  = 0x01
@@ -166,7 +167,7 @@ class FRNClient:
     """FRN protocol client — receive-only listener."""
 
     def __init__(self, server, port, email, password, room,
-                 callsign="WebStream", description="Audio Stream",
+                 callsign="WebStream", description=FRN_CLIENT_DS,
                  country="DE", city="Stream",
                  client_type=FRN_TYPE_PC_ONLY):
         self.server      = server
@@ -1016,7 +1017,7 @@ def main():
     parser.add_argument("--relay",       default="",
                         help="Unix-Socket des TX-Servers: mitlesen statt eigener Anmeldung")
     parser.add_argument("--callsign",    default="WebStream")
-    parser.add_argument("--description", default="Audio Stream")
+    parser.add_argument("--description", default=FRN_CLIENT_DS)
     parser.add_argument("--country",     default="DE")
     parser.add_argument("--city",        default="Stream")
     parser.add_argument("--debug",       action="store_true")

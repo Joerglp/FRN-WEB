@@ -5316,11 +5316,14 @@ async function loadRooms() {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td><code>${esc(room.mount)}</code></td>
-      <td>${esc(room.name)}</td>
+      <td>${esc(room.name)}${room.aus ? ' <small style="color:#e57373">AUS</small>' : ""}</td>
       <td><small>${esc(room.callsign)}</small></td>
       <td><small>${esc(room.frn_server)}:${esc(String(room.frn_port))}${room.fremd ? " 🌐" : ""}</small></td>
       <td><small>${room.stream ? (room.stream_aktiv ? "🟢 " : "🔴 ") + (room.relay ? "über TX (ein Konto)" : esc(room.stream_server) + ":" + esc(String(room.stream_port))) : "–"}</small></td>
-      <td><button class="btn-icon" title="Ändern" onclick='editRoom(${esc(JSON.stringify(room))})'>✎</button>
+      <td><button class="btn-icon" title="${room.aus ? "Raum ist AUS – einschalten" : "Raum ausschalten (abmelden)"}"
+                  style="color:${room.aus ? "#e57373" : "#81c784"}"
+                  onclick="schalteRoom(${escJs(room.mount)}, ${room.aus ? "false" : "true"})">⏻</button>
+          <button class="btn-icon" title="Ändern" onclick='editRoom(${esc(JSON.stringify(room))})'>✎</button>
           <button class="btn-icon" onclick="deleteRoom(${escJs(room.mount)})">✕</button></td>`;
     tbody.appendChild(tr);
   });
@@ -5427,6 +5430,17 @@ async function saveRoomEdit() {
   if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
   showMsg("msg-rooms", `Raum '${_roomEdit.mount}': ${(data.meldungen || []).join("; ") || "keine Änderung"}`, "ok");
   document.getElementById("room-edit-card").style.display = "none";
+  loadRooms();
+}
+
+async function schalteRoom(mount, aus) {
+  if (aus && !confirm(`Raum '${mount}' ausschalten? Er meldet sich vom FRN-Server ab, Empfang und Senden ruhen.`)) return;
+  const r = await adminFetch(`/api/admin/rooms/${encodeURIComponent(mount)}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aus })
+  });
+  const data = await r.json();
+  if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
+  showMsg("msg-rooms", `Raum '${mount}': ${(data.meldungen || []).join("; ")}`, "ok");
   loadRooms();
 }
 
