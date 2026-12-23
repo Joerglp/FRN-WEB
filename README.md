@@ -273,7 +273,7 @@ Nach Login mit einem Admin-Account: **⚙ ADMIN**-Button oben rechts. Die Reiter
 | Gruppe | Reiter |
 |--------|--------|
 | Übersicht | Zustand aller Räume mit Ein-/Ausschalter, Störungen der Dienste, darunter die aktuellen Einstellungen |
-| Zugang | **Räume** (anlegen, ändern, ein-/ausschalten, auch auf anderen FRN-Servern) · **Benutzer** (Web-Logins) · **FRN-Konten** (zentrale Konten, siehe oben) · **FRN-Server** (Server wechseln, Konto beim SystemManager beantragen) · **Crosslink** |
+| Zugang | **Räume** (anlegen, ändern, ein-/ausschalten, auch auf anderen FRN-Servern) · **Benutzer** (Web-Logins) · **FRN-Konten** (zentrale Konten, siehe oben) · **FRN-Server** (Server wechseln, Konto beim SystemManager beantragen) · **Crosslink** · **Zello** (Brücke zu einem Zello-Kanal, siehe [docs/BETRIEB.md](docs/BETRIEB.md#zello-brücke)) |
 | Robert | Verhalten, Persona, Quellen, Gedächtnis, Einstellungen je Raum, Namens-Antwort |
 | Gespräche | Gespräche auswerten, Trockentest, Spielwiese, kompletter Prompt, Gesprächs-Debug |
 | KI-Technik | Antwort-Kette & Dienste, Modelle & Schlüssel, Sprachausgabe, GPU-Box |

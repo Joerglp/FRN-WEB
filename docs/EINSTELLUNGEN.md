@@ -7,7 +7,7 @@ Geheimnisse (Token, Passwörter, API-Schlüssel) stehen hier nie im Klartext.
 
 | Datei | Inhalt | Wer ändert es |
 |---|---|---|
-| `config.json` | Alle Einstellungen des Servers (`tx_server`, `frn`, `icecast`, `auth`, `whisper`, `voice`, `ui`, `crosslink`). **Nicht im Git** (enthält Geheimnisse), Rechte 0600. | Admin-Seite (schreibt zurück), von Hand mit Sicherung davor |
+| `config.json` | Alle Einstellungen des Servers (`tx_server`, `frn`, `icecast`, `auth`, `whisper`, `voice`, `ui`, `crosslink`, `zello`). **Nicht im Git** (enthält Geheimnisse), Rechte 0600. | Admin-Seite (schreibt zurück), von Hand mit Sicherung davor |
 | `config.ini` | Stream-Dienst: Transkription (`[transcription]`), FRN-Server, Icecast, `[streams]` (je ein Stream pro Raum), `[clips]` (Schnelltasten). | von Hand, dann `frn-stream` neu starten |
 | `konten.json` + `FRNPasswd.xml` | FRN-Konten (ein Konto je Verbindung) | Admin › Zugang › FRN-Konten |
 | `tx_rooms.json`, `tx_users.json`, `tx_tokens.json` | Räume, Web-Benutzer, Login-Tokens | Admin › Zugang |
@@ -226,6 +226,22 @@ Admin-Reiter: Admin › Zugang › Crosslink
 | `callsign` | (gesetzt) |  |
 | `room_a` | Eickelborn-CH74 |  |
 | `room_b` | Eickelborn-Freenet |  |
+
+### `zello`
+
+Admin-Reiter: Admin › Zugang › Zello
+
+| Schlüssel | Typ / Wert | Bedeutung |
+|---|---|---|
+| `enabled` | true | Zello-Brücke an/aus (Dienst `frn-zello`). |
+| `raum` | KI-Raum | FRN-Raum der Brücke. |
+| `kanal` | (gesetzt) | Zello-Kanal der Brücke. |
+| `callsign` | (gesetzt) | Name der Brücke im FRN-Raum (Typ Gateway, daher entscheidet die Stimmerkennung, wer spricht). |
+| `nur_nutzer` | Liste, 0 Einträge | Nur diese Zello-Nutzer weitergeben, leer = alle im Kanal. |
+| `username` | (gesetzt) | Zello-Konto der Brücke. |
+| `password` | (geheim) |  |
+| `issuer` | (geheim) | Issuer von developers.zello.com. |
+| `private_key` | (geheim) | Private Key dazu; daraus erzeugt die Brücke ihre Anmeldetoken selbst. |
 
 ### `voice` (ohne bot / auto_reply / spielwiese)
 

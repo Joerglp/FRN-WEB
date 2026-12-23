@@ -239,6 +239,7 @@ _DATEN = Path(os.environ.get("FRN_DATEN") or Path(__file__).parent)
 # ── FRN protocol constants ──────────────────────────────────────────────────
 FRN_PROTO_VERSION = "2014003"
 FRN_TYPE_PC_ONLY  = "2"
+FRN_TYPE_GATEWAY  = "1"
 # Beschreibung wie der aktuelle Java-FRN_Client (V 5.03.3, Build 2026.02.21):
 # "[jCLNT <Version>] " + Description aus frnconsole-default.cfg (22.12.)
 FRN_CLIENT_DS     = "[jCLNT 5.03.3] Java FRN Client (Windows+Linux)"
@@ -463,6 +464,7 @@ class FRNTXRoom:
         self.land             = "DE"
         self.stadt            = "Stream"
         self.band             = "0"
+        self.client_typ       = FRN_TYPE_PC_ONLY   # frn_zello.py: Gateway
         # Begruessung beim Betreten (22.12.): einmal sagen, wenn der Raum
         # (wieder) betreten wird; eintritt_gesagt merkt den gesagten Text.
         self.eintritt_gruss   = ""
@@ -511,7 +513,7 @@ class FRNTXRoom:
                     f"<EA>{self.email}</EA>"
                     f"<PW>{self.password}</PW>"
                     f"<ON>{self.callsign}</ON>"
-                    f"<CL>{FRN_TYPE_PC_ONLY}</CL>"
+                    f"<CL>{self.client_typ}</CL>"
                     f"<BC>{self.band}</BC>"
                     f"<DS>{FRN_CLIENT_DS}</DS>"
                     f"<NN>{self.land}</NN>"
@@ -4247,6 +4249,10 @@ class TXServer:
                             continue
                         if jetzt - t > 86400:
                             del gw_gesehen[(m, n)]
+                            continue
+                        z = cfg.get("zello") or {}
+                        if n == (z.get("callsign") or "ZELLO, Gateway") and not z.get("enabled"):
+                            del gw_gesehen[(m, n)]      # Zello-Bruecke: absichtlich aus
                             continue
                         self._stoerung_pruefen(f"gw:{m}:{n}", n in da or jetzt - t < 300,
                                                f"⚠️ Repeater {n} (Raum {room.name}) ist seit über 5 min getrennt",
@@ -14110,6 +14116,90 @@ class TXServer:
         out["active"] = active
         return web.json_response(out)
 
+    async def handle_admin_zello(self, request):
+        """GET/POST fuer die Zello-Bruecke (frn_zello.py als eigener Dienst
+        frn-zello.service): ein FRN-Raum <-> ein Zello-Kanal."""
+        _, err = await self._require_admin(request)
+        if err:
+            return err
+        z = self.cfg.setdefault("zello", {})
+        geheim = ("password", "private_key")
+        meldung = ""
+
+        async def dienst(*args):
+            try:
+                return await asyncio.to_thread(
+                    subprocess.run, ["systemctl", *args, "frn-zello"],
+                    capture_output=True, text=True, timeout=20)
+            except Exception as e:          # z. B. Docker: kein systemctl
+                log.warning("Zello-Dienst (%s): %s", args[0], e)
+                return None
+
+        if request.method == "POST":
+            try:
+                body = await request.json()
+            except Exception:
+                return web.json_response({"error": "bad request"}, status=400)
+            neu = dict(z)
+            for key in ("raum", "kanal", "callsign", "username", "issuer"):
+                if isinstance(body.get(key), str):
+                    neu[key] = re.sub(r"[\r\n<>]+", " ", body[key]).strip()
+            for key in geheim:
+                v = body.get(key)
+                if isinstance(v, str) and v.strip() and v.strip() != self._CROSSLINK_MASK:
+                    neu[key] = v.strip()
+            if isinstance(body.get("nur_nutzer"), list):
+                neu["nur_nutzer"] = [str(n).strip() for n in body["nur_nutzer"] if str(n).strip()]
+            if "enabled" in body:
+                neu["enabled"] = bool(body["enabled"])
+            if neu.get("enabled"):
+                fehlt = [t for k, t in (("raum", "FRN-Raum"), ("kanal", "Zello-Kanal"),
+                                        ("username", "Zello-Benutzer"), ("password", "Zello-Passwort"),
+                                        ("issuer", "Issuer"), ("private_key", "Private Key"))
+                         if not neu.get(k)]
+                if fehlt:
+                    return web.json_response(
+                        {"error": "Zum Einschalten fehlt: " + ", ".join(fehlt)}, status=400)
+            if neu.get("private_key") and neu.get("private_key") != z.get("private_key"):
+                try:
+                    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+                    load_pem_private_key(neu["private_key"].encode(), None)
+                except Exception:
+                    return web.json_response(
+                        {"error": "Private Key ist nicht lesbar (mit BEGIN- und END-Zeile einfügen)"}, status=400)
+            try:
+                cfg_path = Path(self.args.config)
+                disk = json.loads(cfg_path.read_text(encoding="utf-8"))
+                disk["zello"] = neu
+                _cfg_atomar(cfg_path, disk)
+            except Exception as e:
+                return web.json_response(
+                    {"error": f"Speichern fehlgeschlagen: {e}"}, status=500)
+            z.clear()
+            z.update(neu)
+            if neu.get("enabled"):
+                await dienst("enable")
+                r = await dienst("restart")     # neue Werte uebernehmen
+            else:
+                r = await dienst("disable", "--now")
+            if r is None or r.returncode:
+                meldung = "Gespeichert, aber der Dienst frn-zello ließ sich nicht schalten."
+
+        r = await dienst("is-active")
+        out = {k: v for k, v in z.items() if k not in geheim and not k.startswith(("_", "frn_"))}
+        for key in geheim:
+            out[key] = self._CROSSLINK_MASK if z.get(key) else ""
+        out["active"] = bool(r and r.stdout.strip() == "active")
+        out["hinweis"] = meldung
+        out["raeume"] = [x.name for x in self.rooms.values() if not x.relay]
+        try:
+            st = json.loads(Path("/run/frn-zello.json").read_text(encoding="utf-8"))
+            if out["active"] and time.time() - st.get("zeit", 0) < 30:
+                out["status"] = st
+        except (OSError, ValueError):
+            pass
+        return web.json_response(out)
+
     async def handle_admin_tts(self, request):
         """GET: aktive TTS-Engine + URLs; POST {engine: piper|xtts|google}: umschalten.
 
@@ -18136,6 +18226,8 @@ class TXServer:
         app.router.add_post("/api/admin/transcribe-compare", self.handle_admin_transcribe_compare)
         app.router.add_get ("/api/admin/crosslink", self.handle_admin_crosslink)
         app.router.add_post("/api/admin/crosslink", self.handle_admin_crosslink)
+        app.router.add_get ("/api/admin/zello", self.handle_admin_zello)
+        app.router.add_post("/api/admin/zello", self.handle_admin_zello)
         app.router.add_get ("/api/admin/gemini-models", self.handle_admin_gemini_models)
         app.router.add_get ("/api/admin/llm-zeiten", self.handle_admin_llm_zeiten)
         app.router.add_get ("/api/admin/replay-anbieter", self.handle_admin_replay_anbieter)

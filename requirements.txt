@@ -6,3 +6,5 @@ numpy>=2.2,<3
 scipy>=1.15,<2
 requests>=2.32,<3
 paho-mqtt>=2.1,<3
+# nur fuer die Zello-Bruecke (frn_zello.py)
+cryptography>=43

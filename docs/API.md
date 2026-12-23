@@ -1,6 +1,6 @@
 # HTTP-API des TX-Servers
 
-*Automatisch erzeugt mit `python3 docs/gen_api.py` (Stand 23.12.2026), 119 Routen.*
+*Automatisch erzeugt mit `python3 docs/gen_api.py` (Stand 23.12.2026), 121 Routen.*
 Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht ein Admin-Konto (`_require_admin`). Einstellungsschlüssel: siehe `EINSTELLUNGEN.md`.
 
 | Pfad | Methode | Zugriff | Handler | Zweck |
@@ -93,6 +93,8 @@ Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht
 | `/api/admin/users` | POST | Admin | `handle_admin_users_create` |  |
 | `/api/admin/users/{username}` | DELETE | Admin | `handle_admin_users_delete` |  |
 | `/api/admin/users/{username}` | PUT | Admin | `handle_admin_users_update` |  |
+| `/api/admin/zello` | GET | Admin | `handle_admin_zello` | GET/POST fuer die Zello-Bruecke (frn_zello.py als eigener Dienst |
+| `/api/admin/zello` | POST | Admin | `handle_admin_zello` | GET/POST fuer die Zello-Bruecke (frn_zello.py als eigener Dienst |
 | `/api/archive` | GET | Login | `handle_archive_api` |  |
 | `/api/archive/audio/{filename}` | GET | Login | `handle_archive_audio` |  |
 | `/api/archive/chat` | GET | Login | `handle_archive_chat_api` |  |

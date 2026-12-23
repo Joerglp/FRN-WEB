@@ -2788,6 +2788,42 @@ body { transition: margin .25s ease; }
       </div>
     </div>
 
+    <!-- ── Zello tab ── -->
+    <div id="admin-tab-zello" class="admin-tab-content">
+      <div class="adm-card">
+        <div class="adm-card-title">📱 Zello-Brücke</div>
+        <div class="adm-card-sub">Koppelt einen FRN-Raum mit einem Zello-Kanal, beide Seiten hören sich gegenseitig.
+          <b>Achtung:</b> Hängt am Raum ein Funkgerät, gehen Zello-Nutzer darüber auf Sendung.</div>
+        <label class="adm-sw"><input type="checkbox" id="ze-enabled">
+          <span class="adm-sw-text">Brücke aktiv
+            <span id="ze-badge" style="font-size:.82rem;padding:2px 8px;border-radius:4px;margin-left:6px"></span></span></label>
+        <div id="ze-status" class="adm-card-sub"></div>
+        <div class="adm-fields wide">
+          <div class="form-field"><label>FRN-Raum</label><select id="ze-raum"></select></div>
+          <div class="form-field"><label>Zello-Kanal</label><input type="text" id="ze-kanal"></div>
+          <div class="form-field"><label>Name im FRN-Raum</label><input type="text" id="ze-callsign" placeholder="ZELLO, Gateway"></div>
+          <div class="form-field"><label>Nur diese Zello-Nutzer <small>Komma-Liste, leer = alle im Kanal</small></label>
+            <input type="text" id="ze-nur" autocapitalize="none"></div>
+        </div>
+      </div>
+      <div class="adm-card">
+        <div class="adm-card-title">🔑 Zello-Zugang</div>
+        <div class="adm-card-sub">Eigenes Zello-Konto nur für die Brücke, nicht das vom Handy: Zello lässt je Konto nur eine Anmeldung zu. Issuer und Private Key gibt es auf developers.zello.com unter „Keys“.</div>
+        <div class="adm-fields wide">
+          <div class="form-field"><label>Zello-Benutzer</label><input type="text" id="ze-username" autocomplete="off" autocapitalize="none"></div>
+          <div class="form-field"><label>Zello-Passwort</label>
+            <input type="password" id="ze-password" autocomplete="new-password" placeholder="leer = unverändert"></div>
+          <div class="form-field"><label>Issuer</label><input type="text" id="ze-issuer" autocomplete="off" autocapitalize="none"></div>
+          <div class="form-field"><label>Private Key</label>
+            <textarea id="ze-key" rows="3" autocomplete="off" spellcheck="false" placeholder="leer = unverändert"></textarea></div>
+        </div>
+      </div>
+      <div class="adm-savebar">
+        <button class="btn-save" onclick="saveZello()">SPEICHERN</button><span class="adm-offen">● noch nicht gespeichert</span>
+        <div class="admin-msg" id="msg-zello"></div>
+      </div>
+    </div>
+
     <!-- ── Transkription & Archiv tab ── -->
     <div id="admin-tab-audio" class="admin-tab-content">
       <div class="adm-card">
@@ -4903,6 +4939,7 @@ const ADMIN_OFFEN = {
   kl:    ["konten", "#konten-liste", "/api/admin/konten/konto"],
   ar:    ["autoreply", null, "/api/admin/auto-reply"],
   cl:    ["crosslink", null, "/api/admin/crosslink"],
+  ze:    ["zello", null, "/api/admin/zello"],
   audio: ["audio", null, "/api/admin/settings"],
   sid:   ["sprecher", null, "/api/admin/speaker-id"],
   spiel: ["spielwiese", null, "/api/admin/spielwiese"],
@@ -5227,7 +5264,7 @@ function showBotSubTab(name) {
 // admin-tab-bot; diese Bereiche teilen sich ein Laden und ein SPEICHERN.
 const ADMIN_GROUPS = [
   {id: "start",  icon: "🏠", label: "Übersicht", tabs: [["overview", "Übersicht"]]},
-  {id: "zugang", icon: "👥", label: "Zugang",    tabs: [["rooms", "Räume"], ["users", "Benutzer"], ["konten", "FRN-Konten"], ["server", "FRN-Server"], ["crosslink", "Crosslink"]]},
+  {id: "zugang", icon: "👥", label: "Zugang",    tabs: [["rooms", "Räume"], ["users", "Benutzer"], ["konten", "FRN-Konten"], ["server", "FRN-Server"], ["crosslink", "Crosslink"], ["zello", "Zello"]]},
   {id: "robert", icon: "🤖", label: "Robert",    tabs: [["bot", "Verhalten"], ["bot:sprache", "Persona"], ["bot:quellen", "Quellen"], ["bot:memory", "Gedächtnis"], ["bot:raeume", "Je Raum"], ["autoreply", "Namens-Antwort"]]},
   {id: "gespraeche", icon: "💬", label: "Gespräche", tabs: [["robert", "Auswerten"], ["bot:test", "Trockentest"], ["spielwiese", "Spielwiese"], ["prompt", "Kompletter Prompt"], ["gdebug", "Gesprächs-Debug"]]},
   {id: "technik", icon: "🧠", label: "KI-Technik", tabs: [["ki", "Antwort-Kette & Dienste"], ["bot:modell", "Modelle & Schlüssel"], ["bot:stimme", "Sprachausgabe"], ["gpubox", "GPU-Box"]]},
@@ -5311,6 +5348,7 @@ function showAdminTab(name) {
     if (name === "robert")    loadRobertChats();
     if (name === "prompt")    promptAnsehen();
     if (name === "crosslink") loadCrosslink();
+    if (name === "zello")     loadZello();
     if (name === "audio")     loadAudioSettings();
     if (name === "sprecher")  loadSpeakerIdSettings();
     if (name === "debug")     { loadDebugTraces(); loadDebugModelList(); }
@@ -7621,6 +7659,87 @@ async function saveCrosslink() {
     loadCrosslink();
   } catch(e) {
     showMsg("msg-crosslink", "Fehler: " + e, "error");
+  }
+}
+
+// ── Zello-Brücke ─────────────────────────────────────────────────────────────
+function zelloZeigen(d) {
+  const el = id => document.getElementById("ze-" + id);
+  const wahl = el("raum");
+  wahl.textContent = "";
+  const namen = [...(d.raeume || [])];
+  if (d.raum && !namen.includes(d.raum)) namen.push(d.raum);
+  for (const n of namen) wahl.add(new Option(n, n));
+  if (d.raum) wahl.value = d.raum;
+  el("enabled").checked = !!d.enabled;
+  el("kanal").value     = d.kanal || "";
+  el("callsign").value  = d.callsign || "";
+  el("nur").value       = (d.nur_nutzer || []).join(", ");
+  el("username").value  = d.username || "";
+  el("password").value  = d.password || "";
+  el("issuer").value    = d.issuer || "";
+  el("key").value       = d.private_key || "";
+  zelloStatus(d);
+}
+
+function zelloStatus(d) {
+  const st = d.status, badge = document.getElementById("ze-badge");
+  const gut = d.active && st && st.frn && st.zello;
+  badge.textContent = !d.active ? "gestoppt" : gut ? "verbunden" : "verbindet …";
+  badge.style.background = gut ? "#1a7a05" : d.active ? "#7a5505" : "#3a3a3a";
+  badge.style.color = d.active ? "#eafff0" : "#bbb";
+  let t = "";
+  if (d.active && st) {
+    t = "FRN-Raum: " + (st.frn ? "verbunden" : "getrennt") +
+        " · Zello-Kanal: " + (st.zello ? "online, " + st.nutzer_online + " Nutzer (mit Brücke)" : "offline");
+    if (st.fehler) t += " · " + st.fehler;
+    if (st.letzter && st.letzter.von) t += " · zuletzt " + st.letzter.von + " aus " + st.letzter.aus +
+        ", " + new Date(st.letzter.zeit * 1000).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+  }
+  document.getElementById("ze-status").textContent = t;
+}
+
+async function loadZello() {
+  try {
+    const r = await adminFetch("/api/admin/zello");
+    const d = await r.json();
+    if (!r.ok || d.error) {
+      showMsg("msg-zello", "Einstellungen nicht geladen: " +
+              (d.error === "unauthorized" ? "Sitzung abgelaufen — bitte neu anmelden"
+                                          : (d.error || r.status)), "error");
+      return;
+    }
+    zelloZeigen(d);
+  } catch(e) {
+    showMsg("msg-zello", "Fehler beim Laden: " + e, "error");
+  }
+}
+
+async function saveZello() {
+  const v = id => document.getElementById("ze-" + id).value;
+  const body = {
+    enabled: document.getElementById("ze-enabled").checked,
+    raum: v("raum"), kanal: v("kanal"), callsign: v("callsign"),
+    nur_nutzer: v("nur").split(",").map(n => n.trim()).filter(Boolean),
+    username: v("username"), password: v("password"), issuer: v("issuer"), private_key: v("key"),
+  };
+  try {
+    const r = await adminFetch("/api/admin/zello", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d.error) { showMsg("msg-zello", "Fehler: " + d.error, "error"); return; }
+    showMsg("msg-zello", d.hinweis || ("Gespeichert. Brücke: " + (d.active ? "läuft" : "gestoppt")),
+            d.hinweis ? "error" : "ok");
+    zelloZeigen(d);
+    // Verbindungsaufbau dauert ein paar Sekunden: nur die Anzeige nachziehen
+    if (d.active) setTimeout(async () => {
+      try { const n = await (await adminFetch("/api/admin/zello")).json(); if (!n.error) zelloStatus(n); } catch(e) {}
+    }, 4000);
+  } catch(e) {
+    showMsg("msg-zello", "Fehler: " + e, "error");
   }
 }
 

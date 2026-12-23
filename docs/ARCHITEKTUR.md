@@ -67,6 +67,7 @@ Nebenläufe im TX-Server: `_tagesprogramm_loop` (Tagesprogramm 05:30/20:15), Rü
 | `frn_archive.py` | Archiv (SQLite), Opus, Entrausch-Hörfassung, Chat-Verlauf | ~760 |
 | `frn_konten.py` / `konten.json` | zentrale FRN-Konten | |
 | `frn_crosslink.py` | Raum-Kopplung | |
+| `frn_zello.py` | Zello-Brücke: ein FRN-Raum ↔ ein Zello-Kanal (Zello Channel API) | ~500 |
 | `tx_page.html`, `archive_page.html`, `status_page.html`, `debug_page.html` | Oberflächen (Admin = Zahnrad in `tx_page.html`, Reiter in `ADMIN_GROUPS`) | |
 | `voice_server.py`, `gpubox/` | TTS- und Whisper-Dienste (Arbeitskopien) | |
 

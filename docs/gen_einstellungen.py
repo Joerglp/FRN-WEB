@@ -14,7 +14,7 @@ SRC = (ROOT / "frn_tx_server.py").read_text(encoding="utf-8")
 LINES = SRC.splitlines()
 HTML = (ROOT / "tx_page.html").read_text(encoding="utf-8")
 HLINES = HTML.splitlines()
-GEHEIM = re.compile(r"(token|password|passwort|pass$|api_key|secret|_key)", re.I)
+GEHEIM = re.compile(r"(issuer|token|password|passwort|pass$|api_key|secret|_key)", re.I)
 
 def dict_aus_klasse(name):
     """(dict, {key: kommentar}) fuer die Klassen-Konstante `name`."""
@@ -111,9 +111,15 @@ NOTIZ = {
  "whisper.remote_url": "Whisper-Dienst auf der GPU-Box. Leer = lokal auf dem Pi (langsam).",
  "whisper.initial_prompt": "Text, der Whisper vorangestellt wird (Namen, Orte).",
  "whisper.hotwords": "Rufnamen/Begriffe, die Whisper bevorzugen soll.",
+ "zello.enabled": "Zello-Brücke an/aus (Dienst `frn-zello`).",
+ "zello.raum": "FRN-Raum der Brücke.", "zello.kanal": "Zello-Kanal der Brücke.",
+ "zello.callsign": "Name der Brücke im FRN-Raum (Typ Gateway, daher entscheidet die Stimmerkennung, wer spricht).",
+ "zello.nur_nutzer": "Nur diese Zello-Nutzer weitergeben, leer = alle im Kanal.",
+ "zello.username": "Zello-Konto der Brücke.", "zello.issuer": "Issuer von developers.zello.com.",
+ "zello.private_key": "Private Key dazu; daraus erzeugt die Brücke ihre Anmeldetoken selbst.",
  "whisper.ausweich": "`mistral` = Ersatz-Erkennung, wenn die Box nicht antwortet.",
 }
-SEKTION_ORT = {"whisper": "Admin › Funk & Audio › Transkription & Archiv", "crosslink": "Admin › Zugang › Crosslink",
+SEKTION_ORT = {"whisper": "Admin › Funk & Audio › Transkription & Archiv", "crosslink": "Admin › Zugang › Crosslink", "zello": "Admin › Zugang › Zello",
                "voice.speaker_id": "Admin › Funk & Audio › Sprecher-Erkennung",
                "voice.spielwiese": "Admin › Robert › Spielwiese", "tx_server": "Admin › Zugang › FRN-Server",
                "frn": "Admin › Zugang › FRN-Server"}
@@ -123,7 +129,7 @@ def kurz(v, n=60):
     s = json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v
     return (s[:n] + "…") if len(s) > n else s
 def md(s): return str(s).replace("|", "\\|").replace("\n", " ")
-PRIVAT = re.compile(r"(url|host|broker|user|e?mail|callsign|rufzeichen|server$)", re.I)
+PRIVAT = re.compile(r"(kanal|nutzer|url|host|broker|user|e?mail|callsign|rufzeichen|server$)", re.I)
 def zeigen(key, v, aus_config=False):
     if GEHEIM.search(key) and v: return "(geheim)"
     if aus_config and PRIVAT.search(key) and v: return "(gesetzt)"   # Repo ist oeffentlich
@@ -165,7 +171,7 @@ Geheimnisse (Token, Passwörter, API-Schlüssel) stehen hier nie im Klartext.
 
 | Datei | Inhalt | Wer ändert es |
 |---|---|---|
-| `config.json` | Alle Einstellungen des Servers (`tx_server`, `frn`, `icecast`, `auth`, `whisper`, `voice`, `ui`, `crosslink`). **Nicht im Git** (enthält Geheimnisse), Rechte 0600. | Admin-Seite (schreibt zurück), von Hand mit Sicherung davor |
+| `config.json` | Alle Einstellungen des Servers (`tx_server`, `frn`, `icecast`, `auth`, `whisper`, `voice`, `ui`, `crosslink`, `zello`). **Nicht im Git** (enthält Geheimnisse), Rechte 0600. | Admin-Seite (schreibt zurück), von Hand mit Sicherung davor |
 | `config.ini` | Stream-Dienst: Transkription (`[transcription]`), FRN-Server, Icecast, `[streams]` (je ein Stream pro Raum), `[clips]` (Schnelltasten). | von Hand, dann `frn-stream` neu starten |
 | `konten.json` + `FRNPasswd.xml` | FRN-Konten (ein Konto je Verbindung) | Admin › Zugang › FRN-Konten |
 | `tx_rooms.json`, `tx_users.json`, `tx_tokens.json` | Räume, Web-Benutzer, Login-Tokens | Admin › Zugang |
@@ -197,7 +203,7 @@ bot_extra = {k: v for k, v in voice.get("bot", {}).items() if k not in BOT}
 if bot_extra:
     teile.append(schluessel_liste("`voice.bot` – weitere Schlüssel (ohne Standard im Code, Lesestelle: `self.bot.get(...)`)", bot_extra, True, "voice.bot"))
 teile.append("## 5. Übrige Bereiche von `config.json`\n")
-for sek in ("tx_server", "frn", "icecast", "auth", "whisper", "ui", "crosslink"):
+for sek in ("tx_server", "frn", "icecast", "auth", "whisper", "ui", "crosslink", "zello"):
     if isinstance(cfg.get(sek), dict): teile.append(schluessel_liste(f"`{sek}`", cfg[sek], False, sek))
 rest = {k: v for k, v in voice.items() if k not in ("bot", "auto_reply", "spielwiese")}
 teile.append(schluessel_liste("`voice` (ohne bot / auto_reply / spielwiese)", rest, False, "voice"))

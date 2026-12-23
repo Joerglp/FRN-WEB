@@ -9,6 +9,7 @@ Stand 02.12.2026. Einstellungen: [`EINSTELLUNGEN.md`](EINSTELLUNGEN.md) · Aufba
 | `frn-server` | FRN-Server (Java, `/opt/FRN`) | trennt **alle** Funker kurz |
 | `frn-stream@quasel`, `@eickelborn`, `@eickelborn_ch74`, `@ki_raum` | je ein Stream-Client pro Raum (Audio → Icecast, Aufnahmen) | nur dieser Raum, laufende Aufnahme geht verloren |
 | `frn-tx-server` | Web, Admin, Archiv, Transkription, KI-Funker (Robert, Susi) | Web-Sitzungen, laufende Antwort; Gespräch geht danach weiter |
+| `frn-zello` | Zello-Brücke (nur an, wenn unter Admin › Zugang › Zello eingeschaltet) | Zello-Kanal kurz weg |
 | `icecast2` | Streams für den Browser | Hörer müssen neu laden |
 | Docker (SearXNG u. a.) | Websuche für den Bot (Port 8075) | Bot ohne Websuche, sonst nichts |
 
@@ -69,3 +70,32 @@ Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin �
 - **ffmpeg-Versionen unterscheiden sich** (Pi 7.1, GPU-Box 8.0): Filter wie `dynaudnorm` klingen dort anders; auf der Box wird `loudnorm` benutzt.
 - **Nach Neustart der GPU-Box** starten ECAPA (Cron-Watchdog), Rauschfilter (`@reboot`) und gemma4-Vorladen über Cron, die übrigen über systemd; Whisper wird per Timer zwischen den Grafikkarten umgeschaltet (`switch_whisper_gpu.sh`).
 - **Anmeldung „unauthorized“** im Archiv/Admin: Login-Token abgelaufen, neu anmelden.
+
+## Zello-Brücke
+
+`frn_zello.py` koppelt einen FRN-Raum mit einem Zello-Kanal, in beide Richtungen, über die offizielle [Zello Channel API](https://github.com/zelloptt/zello-channel-api). Gebraucht werden ein eigenes Zello-Konto für die Brücke, ein Kanal und ein Schlüssel von developers.zello.com (Issuer und Private Key). Das 30-Tage-Token von dort ist nicht nötig, die Brücke erzeugt ihre Token selbst.
+
+```ini
+# /etc/systemd/system/frn-zello.service
+[Unit]
+Description=FRN-Zello-Bruecke
+After=network-online.target frn-tx-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/FRN/stream/frn_zello.py --config /opt/FRN/stream/config.json
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Danach `systemctl daemon-reload`, eingeschaltet wird im Admin-Panel unter Zugang › Zello. Benötigt `libopus0` und das Python-Paket `cryptography`. Im Docker-Betrieb gibt es den Dienst nicht.
+
+- Trifft ein Durchgang auf eine belegte Seite, wird er gepuffert und danach abgespielt (Wartezeit höchstens 30 s).
+- Das Zello-Konto darf nur die Brücke benutzen: Zello lässt je Konto eine Anmeldung zu. Meldet sich jemand anders damit an, bleibt die Brücke getrennt, bis im Admin neu gespeichert wird.
+- Das kostenlose Zello erlaubt laut Doku nur einen Kanal je Verbindung.
+- Hängt am FRN-Raum ein Funkgerät, gehen Zello-Nutzer darüber auf Sendung. Mit „Nur diese Zello-Nutzer“ lässt sich das eingrenzen.
+- Log: `journalctl -u frn-zello -f`
