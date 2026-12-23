@@ -23,7 +23,9 @@ import ctypes.util
 import json
 import logging
 import os
+import re
 import signal
+import socket
 import struct
 import time
 from pathlib import Path
@@ -35,6 +37,8 @@ log = logging.getLogger("frn_zello")
 
 ZELLO_URL    = "wss://zello.io/ws"
 STATUS_DATEI = Path(os.environ.get("FRN_ZELLO_STATUS", "/run/frn-zello.json"))
+TEXT_SOCKET  = Path(os.environ.get("FRN_ZELLO_SOCK", "/run/frn-zello.sock"))   # vom TX-Server
+CHAT_MAX     = 400     # laengster Chat-Text Richtung FRN
 
 RATE_FRN     = 8000
 RATE_ZELLO   = 16000
@@ -190,7 +194,8 @@ class Bruecke:
         self.raum   = raum
         self.z      = zcfg
         self.url    = url
-        self.kanal  = zcfg["kanal"]
+        self.kanal  = zcfg.get("funk_kanal") or zcfg["kanal"]
+        self.chat   = zcfg.get("chat", True)
         self.nutzer = zcfg["username"]
         self.nur    = {str(n).strip().lower() for n in zcfg.get("nur_nutzer") or [] if str(n).strip()}
         self.lib    = _opus()
@@ -209,14 +214,17 @@ class Bruecke:
         self._frn_dg: Durchgang | None = None
         self._frn_ts = 0.0
         self._tasks  = []
+        self._chat_tasks: set = set()
 
     # -- Start / Ende ---------------------------------------------------------
 
     async def laufen(self):
         self.raum._recorder = self          # FRNTXRoom ruft feed() je Tonpaket
+        self.raum.on_message = self._frn_chat
         self._tasks = [asyncio.create_task(t) for t in (
             self._frn_schleife(), self._zello_schleife(), self._sender_frn(),
-            self._sender_zello(), self._waechter())]
+            self._sender_zello(), self._waechter(),
+            self._texte())]
         try:
             await asyncio.gather(*self._tasks)
         finally:
@@ -241,7 +249,8 @@ class Bruecke:
         d = {"zeit": int(time.time()), "frn": bool(self.raum._connected),
              "zello": bool(self.online), "nutzer_online": self.anzahl,
              "fehler": self.fehler, "letzter": self.letzter,
-             "raum": self.raum.name, "letzter_zello": self.letzter_zello}
+             "raum": self.raum.name, "kanal": self.kanal,
+             "letzter_zello": self.letzter_zello}
         try:
             tmp = STATUS_DATEI.with_name(STATUS_DATEI.name + ".tmp")
             tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
@@ -347,6 +356,58 @@ class Bruecke:
             self.letzter_zello = int(time.time())
         self.letzter = {"aus": richtung, "von": von, "zeit": int(time.time())}
         self._status()
+
+    # -- Chat -----------------------------------------------------------------
+
+    async def _frn_chat(self, sender: str, text: str, _raum: str):
+        """Chat aus dem FRN-Raum nach Zello (eigene Nachrichten filtert FRNTXRoom)."""
+        if self.chat and self.online and sender != self.raum.callsign:
+            await self._zello_text(sender, text)
+
+    async def _zello_text(self, von: str, text: str):
+        try:
+            await self._befehl("send_text_message", channel=self.kanal, text=f"{von}: {text}")
+            log.info("Chat FRN -> Zello: %s", von)
+        except Exception as e:
+            log.warning("Chat FRN -> Zello fehlgeschlagen: %s", e or type(e).__name__)
+
+    async def _zello_chat(self, d: dict):
+        """Chat aus dem Zello-Kanal in den FRN-Raum. Der Name steht immer davor,
+        damit loest auch "!web ..." aus Zello nichts aus."""
+        von, text = d.get("from") or "?", re.sub(r"\s+", " ", str(d.get("text") or "")).strip()
+        if not self.chat or not text or d.get("for") or von.lower() == self.nutzer.lower() \
+                or (d.get("channel") or "").lower() != self.kanal.lower() \
+                or (self.nur and von.lower() not in self.nur):
+            return
+        if len(text) > CHAT_MAX:
+            text = text[:CHAT_MAX - 1] + "…"
+        await self.raum.send_text(f"{von}: {text}")
+        log.info("Chat Zello -> FRN: %s", von)
+
+    async def _texte(self):
+        """Antworten der KI-Funker als Text, geliefert vom TX-Server."""
+        loop = asyncio.get_running_loop()
+        try:
+            TEXT_SOCKET.unlink(missing_ok=True)
+            so = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            so.setblocking(False)
+            so.bind(str(TEXT_SOCKET))
+            os.chmod(TEXT_SOCKET, 0o600)
+        except OSError as e:
+            log.warning("Text-Socket: %s", e)
+            await asyncio.Event().wait()
+        try:
+            while True:
+                roh = await loop.sock_recv(so, 65536)
+                try:
+                    d = json.loads(roh)
+                except ValueError:
+                    continue
+                if self.online and d.get("raum") == self.raum.name and d.get("text"):
+                    await self._zello_text(d.get("von") or "Robert", d["text"])
+        finally:
+            so.close()
+            TEXT_SOCKET.unlink(missing_ok=True)
 
     # -- Zello-Seite ----------------------------------------------------------
 
@@ -461,6 +522,10 @@ class Bruecke:
             self._status()
         elif c == "on_stream_start":
             self._strom_auf(d)
+        elif c == "on_text_message":
+            t = asyncio.get_running_loop().create_task(self._zello_chat(d))
+            self._chat_tasks.add(t)
+            t.add_done_callback(self._chat_tasks.discard)
         elif c == "on_stream_stop":
             self._strom_zu(d.get("stream_id"))
         elif c == "on_error" or (not c and d.get("error")):

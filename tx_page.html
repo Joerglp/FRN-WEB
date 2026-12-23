@@ -2798,13 +2798,20 @@ body { transition: margin .25s ease; }
           <span class="adm-sw-text">Brücke eingeschaltet</span></label>
         <label class="adm-sw"><input type="checkbox" id="ze-funk">
           <span class="adm-sw-text">Per Funk dazuschalten
-            <small>„Robert, Zello dazuschalten“ holt die Brücke in den Raum, in dem das gesagt wird, „Robert, Zello aus“ schickt sie zurück.</small></span></label>
+            <small>„Robert, Zello dazuschalten“ holt die Brücke in den Raum, in dem das gesagt wird, „Robert, Zello aus“ schickt sie zurück. „Robert, Zello Kanal …“ wechselt den Kanal, „Robert, welche Zello-Kanäle gibt es?“ nennt die Liste.</small></span></label>
+        <label class="adm-sw"><input type="checkbox" id="ze-chat">
+          <span class="adm-sw-text">Chat koppeln <small>Textnachrichten zwischen FRN-Raum und Zello-Kanal, in beide Richtungen</small></span></label>
+        <label class="adm-sw"><input type="checkbox" id="ze-rtext">
+          <span class="adm-sw-text">Antworten von Robert und Susi auch als Text <small>zum Nachlesen im Zello-Kanal</small></span></label>
         <div style="margin:10px 0 4px;font-size:.88rem">Zustand:
           <span id="ze-badge" style="font-size:.82rem;padding:2px 8px;border-radius:4px;margin-left:6px"></span></div>
         <div id="ze-status" class="adm-card-sub"></div>
         <div class="adm-fields wide">
           <div class="form-field"><label>Stammraum <small>hier läuft sie ohne Funkbefehl</small></label><select id="ze-raum"></select></div>
-          <div class="form-field"><label>Zello-Kanal</label><input type="text" id="ze-kanal"></div>
+          <div class="form-field"><label>Zello-Kanal <small>Stammkanal</small></label>
+            <input type="text" id="ze-kanal" autocomplete="off"></div>
+          <div class="form-field"><label>Weitere Kanäle <small>per Funk wählbar, Komma-Liste, genau wie in Zello geschrieben</small></label>
+            <input type="text" id="ze-kanaele" autocomplete="off"></div>
           <div class="form-field"><label>Name im FRN-Raum</label><input type="text" id="ze-callsign" placeholder="ZELLO, Gateway"></div>
           <div class="form-field"><label>Nur diese Zello-Nutzer <small>Komma-Liste, leer = alle im Kanal</small></label>
             <input type="text" id="ze-nur" autocapitalize="none"></div>
@@ -7679,6 +7686,9 @@ function zelloZeigen(d) {
   if (d.raum) wahl.value = d.raum;
   el("enabled").checked = !!d.enabled;
   el("funk").checked    = d.funkbefehl !== false;
+  el("chat").checked    = d.chat !== false;
+  el("rtext").checked   = !!d.robert_text;
+  el("kanaele").value   = (d.kanaele || []).join(", ");
   el("zurueck").value   = d.funk_zurueck_min ?? 120;
   el("kanal").value     = d.kanal || "";
   el("callsign").value  = d.callsign || "";
@@ -7699,7 +7709,7 @@ function zelloStatus(d) {
   let t = "";
   if (d.active && st) {
     t = "FRN-Raum " + (st.raum || "") + (d.funk_raum ? " (per Funk geholt)" : "") + ": " + (st.frn ? "verbunden" : "getrennt") +
-        " · Zello-Kanal: " + (st.zello ? "online, " + st.nutzer_online + " Nutzer (mit Brücke)" : "offline");
+        " · Zello-Kanal " + (st.kanal || "") + (d.funk_kanal ? " (per Funk gewählt)" : "") + ": " + (st.zello ? "online, " + st.nutzer_online + " Nutzer (mit Brücke)" : "offline");
     if (st.fehler) t += " · " + st.fehler;
     if (st.letzter && st.letzter.von) t += " · zuletzt " + st.letzter.von + " aus " + st.letzter.aus +
         ", " + new Date(st.letzter.zeit * 1000).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
@@ -7727,8 +7737,10 @@ async function saveZello() {
   const v = id => document.getElementById("ze-" + id).value;
   const body = {
     enabled: document.getElementById("ze-enabled").checked,
+    chat: document.getElementById("ze-chat").checked, robert_text: document.getElementById("ze-rtext").checked,
     funkbefehl: document.getElementById("ze-funk").checked, funk_zurueck_min: v("zurueck"),
     raum: v("raum"), kanal: v("kanal"), callsign: v("callsign"),
+    kanaele: v("kanaele").split(",").map(n => n.trim()).filter(Boolean),
     nur_nutzer: v("nur").split(",").map(n => n.trim()).filter(Boolean),
     username: v("username"), password: v("password"), issuer: v("issuer"), private_key: v("key"),
   };

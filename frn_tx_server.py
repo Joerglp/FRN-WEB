@@ -608,8 +608,10 @@ class FRNTXRoom:
         # (TX0, Sperren) ueber unsere Verbindung ein (2026-10-19 Review-Fund).
         text = re.sub(r"[\r\n]+", " ", str(text)).replace("<", "‹").replace(">", "›")
         try:
-            msg = f"TM:\r\n1\r\n<ON>{self.callsign}</ON><TM>{text}</TM>\r\n"
-            self._writer.write(msg.encode())
+            # <MS>, Windows-1252 (23.12. am Server geprueft). Das alte Format
+            # mit <TM> liess ihn die Verbindung trennen.
+            msg = f"TM:<ID></ID><MS>{text}</MS>\r\n"
+            self._writer.write(msg.encode("cp1252", errors="replace"))
             await self._writer.drain()
         except Exception as e:
             log.debug("[%s] send_text error: %s", self.name, e)
@@ -634,41 +636,11 @@ class FRNTXRoom:
             result[m.group(1)] = m.group(2)
         return result
 
-    _MSG_TM_RE = re.compile(r"<TM>")
-
-    @classmethod
-    def _parse_message_line(cls, line: str) -> dict:
-        """Sicherer als die generische _parse_xml_tags() speziell fuer
-        Chat-Nachrichten (MARKER_MESSAGE) -- ON (und andere Metadaten-Tags)
-        werden NUR aus dem Praefix VOR dem ersten <TM> gelesen; alles ab dort
-        gilt als opaker Nachrichtentext und wird NICHT nochmal nach Tags
-        durchsucht.
-
-        Grund: _parse_xml_tags() scannt die GESAMTE Zeile Tag-fuer-Tag und
-        die zuletzt gefundene <ON>...</ON> gewinnt (letzter Treffer
-        ueberschreibt). Der Nachrichtentext (TM) ist aber freier, vom
-        Absender kontrollierter Text OHNE jede Escaping-Garantie durch das
-        FRN-Protokoll -- ein Chat-Text wie "...</TM><ON>ADMIN</ON><TM>!web
-        adduser ..." liess die generische Funktion faelschlich glauben, die
-        Nachricht sei vom echten "ADMIN" abgeschickt worden. Kritisch, weil
-        _handle_frn_command() !web-Admin-Befehle rein anhand des ON-Feldes
-        autorisiert -- jeder FRN-Teilnehmer (bei dieser Standalone-Instanz
-        mit offenem Login praktisch jeder) haette so beliebige Admin-
-        Befehle (adduser/deluser/...) einschleusen koennen (2026-08-19
-        Review-Fund, Sicherheitsluecke)."""
-        m = cls._MSG_TM_RE.search(line)
-        if not m:
-            return {}
-        prefix = line[:m.start()]
-        text = line[m.end():]
-        if text.endswith("</TM>"):
-            text = text[:-5]
-        fields = dict(re.findall(r"<(\w+)>(.*?)</\1>", prefix))
-        fields["TM"] = text
-        return fields
-
     def _try_parse_messages(self, buf: bytes):
-        """Try to parse a MARKER_MESSAGE (0x04) block from buf.
+        """MARKER_MESSAGE (0x04): Zeilenzahl, dann je Nachricht drei Zeilen --
+        Client-ID des Absenders, Text, "A" (an alle) oder "P" (privat).
+        Der Text ist frei waehlbar und wird nie nach Tags durchsucht; den
+        Namen gibt die Teilnehmerliste zur ID.
 
         Returns (messages_list, remaining_buf) on success,
         or       (None,         original_buf)  if more data is needed.
@@ -683,18 +655,26 @@ class FRNTXRoom:
         try:
             count = int(buf[:idx].decode(errors="replace").strip())
         except ValueError:
-            return None, orig
+            count = 0
         buf = buf[idx + 2:]
-        messages = []
+        zeilen = []
         for _ in range(count):
             idx = buf.find(b"\r\n")
             if idx < 0:
                 return None, orig
-            line = buf[:idx].decode(errors="replace")
-            buf  = buf[idx + 2:]
-            parsed = self._parse_message_line(line)
-            if parsed:
-                messages.append(parsed)
+            zeilen.append(buf[:idx])
+            buf = buf[idx + 2:]
+        messages = []
+        for i in range(0, len(zeilen) - 1, 3):
+            cid = zeilen[i].decode(errors="replace").strip()
+            try:
+                text = zeilen[i + 1].decode("utf-8")
+            except UnicodeDecodeError:
+                text = zeilen[i + 1].decode("cp1252", errors="replace")
+            name = next((c.get("ON", "") for c in self._clients if c.get("ID") == cid), "")
+            messages.append({"ON": name or "?", "TM": text.strip(),
+                             "privat": zeilen[i + 2:i + 3] == [b"P"],
+                             "eigen": bool(name) and name == self.callsign})
         return messages, buf
 
     def _try_parse_clients(self, buf: bytes):
@@ -857,13 +837,15 @@ class FRNTXRoom:
                             for msg in messages:
                                 sender = msg.get("ON", "")
                                 text   = msg.get("TM", "")
-                                if sender and text:
+                                # Eigene Nachrichten kommen vom Server zurueck;
+                                # Anzeige und Archiv hat der Absender schon
+                                if sender and text and not msg.get("eigen"):
                                     asyncio.create_task(
                                         self._dispatch_message(sender, text))
-                                    if self.on_message:
+                                    if self.on_message and not msg.get("privat"):
                                         asyncio.create_task(
                                             self.on_message(sender, text, self.name))
-                                    if _ARCHIVE_AVAILABLE:
+                                    if _ARCHIVE_AVAILABLE and not msg.get("privat"):
                                         try:
                                             _archive.add_chat_message(self.name, sender, text)
                                         except Exception:
@@ -2975,6 +2957,7 @@ class TXServer:
         own.append((t0, t1, text))
         del own[:-6]
         self._bot_tx_wer[t0] = name
+        self._zello_text(room, name, text)
         for alt in [k for k in self._bot_tx_wer if k < t0 - 7200]:
             del self._bot_tx_wer[alt]
 
@@ -4659,9 +4642,90 @@ class TXServer:
                 return "an"
         return None
 
+    _ZELLO_KANAL_RE = re.compile(
+        rf"\b(?:{_ZELLO_WORT}\s*(?:kanal|channel|raum|gruppe)|(?:kanal|channel)\s+(?:auf|in|bei|von)\s+{_ZELLO_WORT})"
+        rf"\s+(?P<rest>.+)$")
+    _ZELLO_LISTE_RE = re.compile(
+        rf"\b(?:welche|was für)\s+(?:{_ZELLO_WORT}\s*)?(?:kanäle|kanal|channels?)\b|"
+        rf"\b{_ZELLO_WORT}\s*(?:kanäle|kanalliste|channels)\b")
+
+    def _zello_kanaele(self) -> list[str]:
+        """Waehlbare Kanaele: Liste aus dem Admin plus Stammkanal. Zello selbst
+        nennt sie nicht (get_contacts: "unknown command", 23.12.)."""
+        z = self._zello_cfg()
+        k = [str(x) for x in z.get("kanaele") or []]
+        stamm = z.get("kanal") or ""
+        if stamm and stamm.lower() not in [x.lower() for x in k]:
+            k.insert(0, stamm)
+        return k
+
+    @staticmethod
+    def _zello_kanal_finden(gesagt: str, kanaele: list[str]) -> str:
+        """Gesprochenen Namen dem aehnlichsten Kanal zuordnen, "" wenn unklar."""
+        def norm(x):
+            x = x.lower().replace("ß", "ss")
+            for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
+                x = x.replace(a, b)
+            return re.sub(r"[^a-z0-9]", "", x)
+        g = norm(gesagt)
+        if len(g) < 2:
+            return ""
+        wert = []
+        for k in kanaele:
+            n = norm(k)
+            if not n:
+                continue
+            w = difflib.SequenceMatcher(None, g, n, autojunk=False).ratio()
+            if n == g:
+                w = 2.0
+            elif min(len(g), len(n)) >= 4 and (g in n or n in g):
+                w = max(w, 0.9)
+            wert.append((w, k))
+        wert.sort(key=lambda x: x[0], reverse=True)
+        if not wert or wert[0][0] < 0.7 or (len(wert) > 1 and wert[0][0] - wert[1][0] < 0.08):
+            return ""
+        return wert[0][1]
+
+    def _zello_kanalbefehl(self, low: str) -> tuple | None:
+        """("kanal", gesagter Name) | ("liste", "") | None."""
+        if not re.search(self._ZELLO_WORT, low) or len(low.split()) > 25:
+            return None
+        namen = [n.lower() for n in self._bot_namen()]
+        if not any(re.search(rf"\b{re.escape(n)}\b", low) for n in namen) \
+                or self._namensruf(low, namen) == "erwaehnt":
+            return None
+        for satz in re.split(r"[.!?;]+", low):
+            t = " ".join(re.findall(r"\w+", satz))
+            if self._ZELLO_LISTE_RE.search(t):
+                return ("liste", "")
+            m = self._ZELLO_KANAL_RE.search(t)
+            if not m or self._ZELLO_KEIN_RE.search(t):
+                continue
+            rest = re.sub(self._ZELLO_FUELL, "", " " + m.group("rest"))
+            rest = re.sub(r"\s+(?:an|ein|dazu|rein|auf|(?:da|hin)?zuschalten|einschalten|anschalten|"
+                          r"umschalten|schalten|wechseln|verbinden|nehmen|holen)\s*$", "", rest).strip()
+            rest = re.sub(r"^(?:auf|zu|den|der|die|das|nach|in)\s+", "", rest)
+            if rest and len(rest.split()) <= 5:
+                return ("kanal", rest)
+        return None
+
+    def _zello_text(self, room_name: str, name: str, text: str):
+        """Antwort eines KI-Funkers als Text an die Bruecke (Schalter robert_text)."""
+        try:
+            z = self.cfg.get("zello") or {}
+            if not (z.get("enabled") and z.get("robert_text") and text):
+                return
+            import socket
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as so:
+                so.setblocking(False)
+                so.sendto(json.dumps({"raum": room_name, "von": name, "text": text[:1500]}).encode(),
+                          "/run/frn-zello.sock")
+        except OSError as e:
+            log.debug("Zello-Text: %s", e)
+
     def _zello_funkbefehl(self, room: "FRNTXRoom", room_name: str, ts: float, low: str) -> bool:
         """True = der Spruch war ein Zello-Befehl und ist erledigt."""
-        cmd = self._zello_befehl(low)
+        cmd, kanal = (self._zello_kanalbefehl(low) or (self._zello_befehl(low), ""))
         if not cmd:
             return False
         z = self._zello_cfg()
@@ -4673,11 +4737,11 @@ class TXServer:
             log.info("[%s] Zello-Befehl: Raum liegt auf einem fremden Server", room_name)
             return False
         self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
-                              detail=f"Zello per Funkbefehl: {cmd}", final=True)
-        asyncio.create_task(self._zello_schalten(room, room_name, cmd))
+                              detail=f"Zello per Funkbefehl: {cmd} {kanal}".rstrip(), final=True)
+        asyncio.create_task(self._zello_schalten(room, room_name, cmd, kanal))
         return True
 
-    async def _zello_schalten(self, room: "FRNTXRoom", room_name: str, cmd: str):
+    async def _zello_schalten(self, room: "FRNTXRoom", room_name: str, cmd: str, gesagt: str = ""):
         lock = self.__dict__.setdefault("_zello_lock", asyncio.Lock())
         if lock.locked():
             return                          # schon dabei
@@ -4685,22 +4749,45 @@ class TXServer:
             bot = self._bot_cfg(room_name)
             z = self._zello_cfg()
             hier = bool(z.get("enabled")) and (z.get("funk_raum") or z.get("raum")) == room_name
-            log.info("[%s] Zello per Funkbefehl: %s", room_name, cmd)
+            log.info("[%s] Zello per Funkbefehl: %s %s", room_name, cmd, gesagt)
+            kanal = ""
             try:
+                if cmd in ("liste", "kanal"):
+                    alle = self._zello_kanaele()
+                    kanal = self._zello_kanal_finden(gesagt, alle) if cmd == "kanal" else ""
+                    if not kanal:
+                        namen = ", ".join(alle[:6]) + (" und noch andere" if len(alle) > 6 else "")
+                        await self._bot_quittung_senden(
+                            room, room_name, bot,
+                            ("Den Kanal finde ich nicht. " if cmd == "kanal" else "")
+                            + f"In Zello habe ich: {namen}.")
+                        return
                 if cmd == "aus":
                     if not hier:
                         await self._bot_quittung_senden(room, room_name, bot, "Zello ist hier gar nicht dabei.")
                         return
-                    if not z.get("funk_raum"):
+                    if not z.get("funk_raum") and not z.get("funk_kanal"):
                         await self._bot_quittung_senden(room, room_name, bot,
                                                         "Zello gehört fest zu diesem Raum, das geht nur im Admin.")
                         return
+                    nur_kanal = not z.get("funk_raum")
                     await self._zello_zurueck()
-                    await self._bot_quittung_senden(room, room_name, bot, "Zello ist wieder raus.")
+                    await self._bot_quittung_senden(
+                        room, room_name, bot,
+                        f"Zello ist wieder auf dem Kanal {z.get('kanal')}." if nur_kanal
+                        else "Zello ist wieder raus.")
                     return
-                if hier and self._zello_status().get("zello"):
+                jetzt_kanal = z.get("funk_kanal") or z.get("kanal") or ""
+                if hier and self._zello_status().get("zello") \
+                        and (not kanal or kanal.lower() == jetzt_kanal.lower()):
                     await self._bot_quittung_senden(room, room_name, bot, "Zello ist schon dabei.")
                     return
+                if kanal:
+                    z.pop("funk_kanal", None)
+                    if kanal.lower() != (z.get("kanal") or "").lower():
+                        if not z.get("funk_raum"):
+                            z["funk_vorher_aus"] = not z.get("enabled")
+                        z["funk_kanal"], z["funk_seit"] = kanal, int(time.time())
                 if z.get("raum") != room_name:
                     if not z.get("funk_raum"):
                         z["funk_vorher_aus"] = not z.get("enabled")
@@ -4713,15 +4800,18 @@ class TXServer:
                 for _ in range(30):
                     await asyncio.sleep(0.5)
                     st = self._zello_status()
-                    ok = bool(st.get("frn") and st.get("zello") and st.get("raum") == room_name)
+                    ok = bool(st.get("frn") and st.get("zello") and st.get("raum") == room_name
+                              and (not kanal or (st.get("kanal") or "").lower() == kanal.lower()))
                     if ok:
                         break
                 if ok:
-                    await self._bot_quittung_senden(room, room_name, bot, "Zello ist jetzt dabei.")
+                    await self._bot_quittung_senden(room, room_name, bot,
+                                                    f"Zello ist jetzt dabei, Kanal {kanal}." if kanal
+                                                    else "Zello ist jetzt dabei.")
                 else:
                     log.warning("[%s] Zello nicht verbunden: %s", room_name,
                                 self._zello_status().get("fehler") or "keine Meldung")
-                    if z.get("funk_raum"):
+                    if z.get("funk_raum") or z.get("funk_kanal"):
                         await self._zello_zurueck()
                     await self._bot_quittung_senden(room, room_name, bot, "Zello bekomme ich gerade nicht verbunden.")
             except Exception as e:
@@ -4730,8 +4820,8 @@ class TXServer:
     async def _zello_zurueck(self):
         """Bruecke zurueck in den Stammraum (oder aus, wenn sie vorher aus war)."""
         z = self._zello_cfg()
-        z.pop("funk_raum", None)
-        z.pop("funk_seit", None)
+        for k in ("funk_raum", "funk_kanal", "funk_seit"):
+            z.pop(k, None)
         z["enabled"] = not z.pop("funk_vorher_aus", False)
         self._zello_speichern(z)
         if z["enabled"]:
@@ -4744,13 +4834,13 @@ class TXServer:
         try:
             z = self._zello_cfg()
             nach = float(z.get("funk_zurueck_min", 120) or 0) * 60
-            if not z.get("funk_raum") or not nach:
+            if not (z.get("funk_raum") or z.get("funk_kanal")) or not nach:
                 return
             zuletzt = max(float(z.get("funk_seit") or 0),
                           float(self._zello_status().get("letzter_zello") or 0))
             if time.time() - zuletzt > nach:
                 log.info("[%s] Zello %d min ohne Durchgang -- zurück in %s",
-                         z["funk_raum"], nach // 60, z.get("raum"))
+                         z.get("funk_raum") or z.get("raum"), nach // 60, z.get("raum"))
                 await self._zello_zurueck()
         except Exception as e:
             log.warning("Zello-Rücklauf: %s", e)
@@ -14311,18 +14401,20 @@ class TXServer:
                 v = body.get(key)
                 if isinstance(v, str) and v.strip() and v.strip() != self._CROSSLINK_MASK:
                     neu[key] = v.strip()
-            if isinstance(body.get("nur_nutzer"), list):
-                neu["nur_nutzer"] = [str(n).strip() for n in body["nur_nutzer"] if str(n).strip()]
+            for key in ("nur_nutzer", "kanaele"):
+                if isinstance(body.get(key), list):
+                    neu[key] = [str(n).strip() for n in body[key] if str(n).strip()]
             if "enabled" in body:
                 neu["enabled"] = bool(body["enabled"])
-            if "funkbefehl" in body:
-                neu["funkbefehl"] = bool(body["funkbefehl"])
+            for key in ("funkbefehl", "chat", "robert_text"):
+                if key in body:
+                    neu[key] = bool(body[key])
             if "funk_zurueck_min" in body:
                 try:
                     neu["funk_zurueck_min"] = max(0, min(1440, int(body["funk_zurueck_min"])))
                 except (TypeError, ValueError):
                     pass
-            for key in ("funk_raum", "funk_seit", "funk_vorher_aus"):
+            for key in ("funk_raum", "funk_kanal", "funk_seit", "funk_vorher_aus"):
                 neu.pop(key, None)          # Speichern gilt fuer den Stammraum
             if neu.get("enabled"):
                 fehlt = [t for k, t in (("raum", "FRN-Raum"), ("kanal", "Zello-Kanal"),
@@ -17792,6 +17884,8 @@ class TXServer:
                             await room.send_text(text)
                             # Echo back to all chat clients including sender
                             await room._dispatch_message(callsign, text)
+                            if _ARCHIVE_AVAILABLE:
+                                _archive.add_chat_message(room.name, callsign, text)
 
                     elif cmd == "PLAY_CLIP":
                         if in_tx or waiting_tx:
