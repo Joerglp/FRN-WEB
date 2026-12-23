@@ -118,6 +118,10 @@ Vorhandene Dateien werden nur nach Rückfrage überschrieben und vorher gesicher
 > - Bleiben Nachrichten, Rückblick und Anmeldung nach
 >   `docker compose up -d --build` erhalten (Volume `frn-daten`)?
 > - Läuft es auch auf x86-64 (bisher nur ARM64 gebaut)?
+>
+> **Installation ohne Docker:** Die Abfragen von `setup.sh` und die erzeugten
+> Konfigurationsdateien sind geprüft, das Anlegen und Starten der systemd-Dienste
+> durch das Setup noch nicht. Auch dazu sind Rückmeldungen in Issue #1 willkommen.
 
 ### Docker-Details
 
