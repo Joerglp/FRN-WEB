@@ -32,11 +32,10 @@
   </http-headers>
 
   <paths>
-    <basedir>/usr/share/icecast2</basedir>
-    <logdir>/var/log/icecast2</logdir>
-    <webroot>/usr/share/icecast2/web</webroot>
-    <adminroot>/usr/share/icecast2/admin</adminroot>
-    <pidfile>/var/run/icecast2/icecast.pid</pidfile>
+    <basedir>/usr/share/icecast</basedir>
+    <logdir>/var/log/icecast</logdir>
+    <webroot>/usr/share/icecast/web</webroot>
+    <adminroot>/usr/share/icecast/admin</adminroot>
   </paths>
 
   <logging>

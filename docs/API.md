@@ -1,6 +1,6 @@
 # HTTP-API des TX-Servers
 
-*Automatisch erzeugt mit `python3 docs/gen_api.py` (Stand 03.12.2026), 114 Routen.*
+*Automatisch erzeugt mit `python3 docs/gen_api.py` (Stand 23.12.2026), 119 Routen.*
 Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht ein Admin-Konto (`_require_admin`). Einstellungsschlüssel: siehe `EINSTELLUNGEN.md`.
 
 | Pfad | Methode | Zugriff | Handler | Zweck |
@@ -37,6 +37,8 @@ Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht
 | `/api/admin/debug-traces` | GET | Admin | `handle_admin_debug_traces` | GET /api/admin/debug-traces — Ablaufverfolgung fuer die letzten |
 | `/api/admin/dienste` | GET | Admin | `handle_admin_dienste` |  |
 | `/api/admin/gemini-models` | GET | Admin | `handle_admin_gemini_models` | Verfügbare Gemini-Modell-IDs (Text-Chat) für das Dropdown. |
+| `/api/admin/gpubox` | GET | Admin | `handle_admin_gpubox` | GET: Katalog + eingetragene Adressen. POST {pruefen: port} \| {host, ssh_user} \| |
+| `/api/admin/gpubox` | POST | Admin | `handle_admin_gpubox` | GET: Katalog + eingetragene Adressen. POST {pruefen: port} \| {host, ssh_user} \| |
 | `/api/admin/ki_dienste` | GET | Admin | `handle_admin_ki_dienste` | GET: Anbieter + Aufgaben. POST {pruefen: id} \| {anbieter: id, |
 | `/api/admin/ki_dienste` | POST | Admin | `handle_admin_ki_dienste` | GET: Anbieter + Aufgaben. POST {pruefen: id} \| {anbieter: id, |
 | `/api/admin/konten` | GET | Admin | `handle_admin_konten` |  |
@@ -44,6 +46,7 @@ Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht
 | `/api/admin/konten/konto` | DELETE | Admin | `handle_admin_konten_konto_delete` |  |
 | `/api/admin/konten/konto` | POST | Admin | `handle_admin_konten_konto` |  |
 | `/api/admin/konten/zuordnung` | POST | Admin | `handle_admin_konten_zuordnung` |  |
+| `/api/admin/llm-zeiten` | GET | Admin | `handle_admin_llm_zeiten` | GET ?tage=3: je Anbieter/Modell Anzahl, Erfolgsquote, Median, 95. Perzentil, Maximum; |
 | `/api/admin/mistral-models` | GET | Admin | `handle_admin_mistral_models` | Mistral-Chat-Modelle fuer das Nachspielen auf der Analyse-Seite; |
 | `/api/admin/nachrichten` | GET | Admin | `handle_admin_nachrichten` | GET: hinterlegte Nachrichten; POST {loeschen: id}. |
 | `/api/admin/nachrichten` | POST | Admin | `handle_admin_nachrichten` | GET: hinterlegte Nachrichten; POST {loeschen: id}. |
@@ -54,9 +57,11 @@ Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht
 | `/api/admin/plaene` | POST | Admin | `handle_admin_plaene` | GET: Pläne je Gruppe. POST {aktion: loeschen\|hinzu, gruppe, id\|text,tag}. |
 | `/api/admin/prompt-groesse` | POST | Admin | `handle_admin_prompt_groesse` | POST {persona?, system_prompt?} -- geschaetzte Groesse von Roberts |
 | `/api/admin/register` | POST | Admin | `handle_admin_register` | POST /api/admin/register — request a new FRN account password via sysman. |
+| `/api/admin/replay-anbieter` | GET | Admin | `handle_admin_replay_anbieter` | GET: weitere Anbieter fuer das Modell-Dropdown des Nachspielens |
 | `/api/admin/rooms` | GET | Admin | `handle_admin_rooms_list` |  |
 | `/api/admin/rooms` | POST | Admin | `handle_admin_rooms_create` |  |
 | `/api/admin/rooms/{mount}` | DELETE | Admin | `handle_admin_rooms_delete` |  |
+| `/api/admin/rooms/{mount}` | PUT | Admin | `handle_admin_rooms_update` | PUT /api/admin/rooms/{mount}: FRN-Server/Port eines Raums aendern, |
 | `/api/admin/rueckblick` | GET | Admin | `handle_admin_rueckblick` | GET: gespeicherte Tagesrueckblicke; POST {datum}: diesen Tag (Standard |
 | `/api/admin/rueckblick` | POST | Admin | `handle_admin_rueckblick` | GET: gespeicherte Tagesrueckblicke; POST {datum}: diesen Tag (Standard |
 | `/api/admin/server` | GET | Admin | `handle_admin_server_get` | GET /api/admin/server — return current FRN server. |

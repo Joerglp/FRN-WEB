@@ -43,6 +43,16 @@ frage() {
     printf -v "$__var" '%s' "$__ein"
 }
 
+# frage_wahl VAR "Text" Vorgabe  → nur 1 oder 2
+frage_wahl() {
+    local __w
+    while :; do
+        frage __w "$2" "$3"
+        case "$__w" in 1|2) break ;; *) warn "Bitte 1 oder 2 eingeben." ;; esac
+    done
+    printf -v "$1" '%s' "$__w"
+}
+
 # ja_nein "Frage" [j|n]  → Rückgabe 0 = ja
 ja_nein() {
     local vor=${2:-j} ein hinweis="[J/n]"
@@ -91,12 +101,12 @@ ${B}FRN-WEB Einrichtung${N}
 
 Dieses Skript richtet ein:
   • Web-Oberfläche zum Mithören und Senden (PTT) mit Admin-Konto
-  • Räume mit je einem FRN-Konto zum Senden (TX) und einem zum Mithören (Stream)
+  • Räume auf dem eigenen FRN-Server oder – nur als Client – auf einem fremden
   • Icecast-Streams und Funkarchiv
   • optional KI-Funktionen (Transkription, Sprachausgabe, KI-Funker)
 
-Voraussetzung ist ein erreichbarer FRN-Server (FRN_Server.jar, nicht Teil
-dieses Projekts) und pro Raum zwei beim SystemManager registrierte FRN-Konten.
+Voraussetzung ist ein erreichbarer FRN-Server und pro Raum ein beim
+SystemManager registriertes FRN-Konto. Ein eigener FRN-Server ist nicht nötig.
 Abbrechen jederzeit mit Strg+C – bis zum jeweiligen Schritt Geschriebenes bleibt.
 EOF
 
@@ -215,13 +225,23 @@ fi
 
 # ── 3. FRN-Server ───────────────────────────────────────────────────────────
 titel "3/7 FRN-Server"
-if [ "$MODUS" = docker ]; then
-    info "  Läuft der FRN-Server auf diesem Rechner, ist das 'host.docker.internal'."
-    VOR_HOST=host.docker.internal
+info "  1) Eigener FRN-Server  – FRN_Server.jar läuft bei dir"
+info "  2) Nur Client          – Räume auf einem fremden FRN-Server nutzen,"
+info "                           ein Konto pro Raum wie beim normalen FRN-Client"
+frage_wahl SRV_ART "Auswahl" "1"
+if [ "$SRV_ART" = 2 ]; then
+    CLIENT=1
+    frage FRN_HOST "Adresse des FRN-Servers (z. B. frn.example.org)"
 else
-    VOR_HOST=localhost
+    CLIENT=0
+    if [ "$MODUS" = docker ]; then
+        info "  Läuft der FRN-Server auf diesem Rechner, ist das 'host.docker.internal'."
+        VOR_HOST=host.docker.internal
+    else
+        VOR_HOST=localhost
+    fi
+    frage FRN_HOST "Adresse des FRN-Servers" "$VOR_HOST"
 fi
-frage FRN_HOST "Adresse des FRN-Servers" "$VOR_HOST"
 frage FRN_PORT "Port" "10024"
 TEST_HOST=$FRN_HOST; [ "$TEST_HOST" = host.docker.internal ] && TEST_HOST=localhost
 if port_offen "$TEST_HOST" "$FRN_PORT"; then
@@ -304,12 +324,29 @@ fi
 
 # ── 6. Räume und FRN-Konten ─────────────────────────────────────────────────
 titel "6/7 Räume und FRN-Konten"
+if [ "$CLIENT" = 1 ]; then
+    cat <<EOF
+  Pro Raum reicht ${B}ein${N} FRN-Konto zum Senden und Mithören. Es darf nur einmal
+  gleichzeitig angemeldet sein: Läuft dein FRN-Client mit demselben Konto,
+  weist der Server die zweite Anmeldung mit AL=BLOCK ab. Für mehrere Räume
+  brauchst du mehrere Konten.
+
+  Name, Land, Stadt und Band müssen so lauten wie bei der Registrierung,
+  sonst lehnt der Server die Anmeldung ab (AL=WRONG oder AL=BLOCK).
+EOF
+else
+    cat <<EOF
+  Pro Raum gibt es zwei Möglichkeiten:
+    1 Konto   – die Sendeverbindung bleibt im Raum und empfängt auch
+    2 Konten  – eines zum Senden (TX), eines zum Mithören (Stream)
+  Ein FRN-Konto darf nur einmal gleichzeitig angemeldet sein, sonst weist der
+  Server es mit AL=BLOCK ab. Mehrere Räume brauchen verschiedene Konten.
+EOF
+fi
 cat <<EOF
-  Jeder Raum braucht ${B}zwei${N} FRN-Konten: eines zum Senden (TX – Web-PTT,
-  KI-Funker) und eines zum Mithören (Stream – Icecast und Archiv). Ein
-  FRN-Konto darf nur einmal gleichzeitig angemeldet sein, sonst weist der
-  Server es mit AL=BLOCK ab. Konten beantragen: Admin-Panel → FRN-Server →
-  "FRN-Konto registrieren" oder https://www.freeradionetwork.de
+
+  Konto beantragen: im FRN-Client oder später im Admin-Panel unter
+  Zugang → FRN-Server ("FRN-Konto registrieren").
 
   Die Passwörter landen an genau einer Stelle (Kontenliste im Format der
   FRNPasswd.xml), die Zuordnung in config/konten.json. Später änderst du das
@@ -320,7 +357,7 @@ KONTEN_XML="$CFG/frn_konten.xml"
 KONTEN_XML_DIENST="$KONTEN_XML"
 if [ "$MODUS" = docker ]; then
     KONTEN_XML_DIENST=/app/config/frn_konten.xml
-elif [ -f /opt/FRN/acl/FRNPasswd.xml ] \
+elif [ "$CLIENT" = 0 ] && [ -f /opt/FRN/acl/FRNPasswd.xml ] \
      && ja_nein "  Eigener FRN-Server gefunden – dessen /opt/FRN/acl/FRNPasswd.xml als Kontenliste nutzen?" j; then
     KONTEN_XML=/opt/FRN/acl/FRNPasswd.xml; KONTEN_XML_DIENST=$KONTEN_XML
 fi
@@ -329,28 +366,67 @@ RAEUME_JSON="[]"
 if [ -e "$CFG/konten.json" ] && ! ja_nein "  config/konten.json gibt es schon – Räume neu erfassen?" n; then
     info "  Räume bleiben unverändert."
 else
-    frage ANZ "Wie viele Räume?" "1"
+    while :; do
+        frage ANZ "Wie viele Räume?" "1"
+        [[ "$ANZ" =~ ^[1-9][0-9]?$ ]] && break
+        warn "Bitte eine Zahl von 1 bis 99 eingeben."
+    done
+    KONTEN_JE=1
+    [ "$CLIENT" = 0 ] && frage_wahl KONTEN_JE "Konten pro Raum (1 oder 2)" "2"
+    # Jedes Konto darf nur einmal vorkommen (ein Konto = eine Anmeldung)
+    BENUTZT="|"
+    frage_mail() {  # VAR
+        local __m
+        while :; do
+            frage __m "    E-Mail"
+            case "$BENUTZT" in
+                *"|${__m,,}|"*) warn "Dieses Konto ist schon vergeben – bitte ein anderes." ;;
+                *) break ;;
+            esac
+        done
+        BENUTZT="$BENUTZT${__m,,}|"
+        printf -v "$1" '%s' "$__m"
+    }
     RAEUME=()
     for ((i = 1; i <= ANZ; i++)); do
         printf '\n%sRaum %d%s\n' "$B" "$i" "$N"
         frage R_NAME "  FRN-Raumname (genau wie auf dem Server)"
         VOR_MOUNT=$(printf '%s' "$R_NAME" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]\+/_/g' -e 's/^_//;s/_$//' | cut -c1-24)
         frage R_MOUNT "  Kurzname für URL/Stream (a-z, 0-9, _)" "${VOR_MOUNT:-raum$i}"
-        info "  TX-Konto (Senden):"
-        frage TX_NAME "    FRN-Name (Rufname, Name)" "Web-Funk, $R_NAME"
-        frage TX_MAIL "    E-Mail"
+        ST_NAME=""; ST_MAIL=""; ST_PW=""; R_LAND=""; R_STADT=""; R_BAND=""
+        if [ "$KONTEN_JE" = 1 ]; then
+            info "  FRN-Konto (Senden und Mithören):"
+        else
+            info "  TX-Konto (Senden):"
+        fi
+        if [ "$CLIENT" = 1 ]; then
+            frage TX_NAME "    FRN-Name wie registriert (Rufname, Name)"
+        else
+            frage TX_NAME "    FRN-Name (Rufname, Name)" "Web-Funk, $R_NAME"
+        fi
+        frage_mail TX_MAIL
         geheim TX_PW "    Passwort"
-        info "  Stream-Konto (Mithören):"
-        frage ST_NAME "    FRN-Name (Rufname, Name)" "Webradio, $R_NAME"
-        while :; do
-            frage ST_MAIL "    E-Mail"
-            [ "${ST_MAIL,,}" != "${TX_MAIL,,}" ] && break
-            warn "Muss ein anderes Konto als das TX-Konto sein."
-        done
-        geheim ST_PW "    Passwort"
+        if [ "$CLIENT" = 1 ]; then
+            frage R_LAND "    Land wie registriert" "Germany"
+            frage R_STADT "    Stadt wie registriert"
+            # Registriert wird "Stadt - Ortsteil", ohne Ortsteil "Stadt - "
+            case "$R_STADT" in
+                *" - "*) ;;
+                *" -") R_STADT="$R_STADT " ;;
+                *) R_STADT="$R_STADT - " ;;
+            esac
+            frage R_BAND "    Band/Kanal wie registriert" "PC Only"
+        fi
+        if [ "$KONTEN_JE" = 2 ]; then
+            info "  Stream-Konto (Mithören):"
+            frage ST_NAME "    FRN-Name (Rufname, Name)" "Webradio, $R_NAME"
+            frage_mail ST_MAIL
+            geheim ST_PW "    Passwort"
+        fi
         RAEUME+=("$(python3 -c 'import json,sys; print(json.dumps(dict(zip(
-            ["name","mount","tx_name","tx_mail","tx_pw","st_name","st_mail","st_pw"], sys.argv[1:]))))' \
-            "$R_NAME" "$R_MOUNT" "$TX_NAME" "$TX_MAIL" "$TX_PW" "$ST_NAME" "$ST_MAIL" "$ST_PW")")
+            ["name","mount","tx_name","tx_mail","tx_pw","st_name","st_mail","st_pw","land","stadt","band"], sys.argv[1:]))))' \
+            "$R_NAME" "$R_MOUNT" "$TX_NAME" "$TX_MAIL" "$TX_PW" "$ST_NAME" "$ST_MAIL" "$ST_PW" \
+            "$R_LAND" "$R_STADT" "$R_BAND")")
     done
     RAEUME_JSON="[$(IFS=,; echo "${RAEUME[*]}")]"
 
@@ -374,7 +450,8 @@ def setze(name, mail, pw):
         konten.append({"name": name, "email": mail, "password": pw, "disabled": False})
 for r in raeume:
     setze(r["tx_name"], r["tx_mail"], r["tx_pw"])
-    setze(r["st_name"], r["st_mail"], r["st_pw"])
+    if r["st_mail"]:
+        setze(r["st_name"], r["st_mail"], r["st_pw"])
 if not Path(xml_pfad).exists():
     Path(xml_pfad).write_text('<?xml version="1.0" encoding="UTF-8" ?>\n<PasswdList>\n <disabled>true</disabled>\n</PasswdList>\n', encoding="utf-8")
     Path(xml_pfad).chmod(0o600)
@@ -382,7 +459,9 @@ fk.speichere_konten(konten, z_lokal)
 zuordnung = {
     "passwd_xml": xml_dienst,
     "server": "",
-    "raeume": {r["mount"]: {"stream": r["st_mail"], "tx": r["tx_mail"]} for r in raeume},
+    "raeume": {r["mount"]: {rolle: mail for rolle, mail in
+                               (("stream", r["st_mail"]), ("tx", r["tx_mail"])) if mail}
+               for r in raeume},
     "repeater": [],
 }
 kj = cfg / "konten.json"
@@ -393,11 +472,19 @@ kj.chmod(0o600)
 tr = cfg / "tx_rooms.json"
 if tr.exists():
     shutil.copy2(tr, tr.with_name(f"tx_rooms.json.bak-{stempel}"))
-tr.write_text(json.dumps({"rooms": [
-    {"mount": r["mount"], "name": r["name"], "callsign": r["tx_name"],
-     "email": r["tx_mail"], "konto": "zentral (konten.json)"} for r in raeume
-]}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-print(f"  {len(raeume)} Raum/Räume, {2 * len(raeume)} Konten gespeichert")
+def raum_zeile(r):
+    z = {"mount": r["mount"], "name": r["name"], "callsign": r["tx_name"],
+         "email": r["tx_mail"], "konto": "zentral (konten.json)"}
+    if not r["st_mail"]:
+        z["relay"] = True           # ein Konto: Empfang ueber die TX-Verbindung
+    for feld, wert in (("frn_land", r["land"]), ("frn_stadt", r["stadt"]), ("frn_band", r["band"])):
+        if wert:
+            z[feld] = wert
+    return z
+tr.write_text(json.dumps({"rooms": [raum_zeile(r) for r in raeume]},
+                         indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+tr.chmod(0o600)
+print(f"  {len(raeume)} Raum/Räume, {sum(2 if r['st_mail'] else 1 for r in raeume)} Konten gespeichert")
 PY
     ok "Kontenliste: $KONTEN_XML · Zuordnung: config/konten.json · Räume: config/tx_rooms.json"
 fi
@@ -475,22 +562,24 @@ WantedBy=multi-user.target
 EOF
             ok "$U_ST"
         fi
-        MOUNTS=$(python3 -c 'import json,sys; [print(r["mount"]+"\t"+r["name"]) for r in json.load(open(sys.argv[1]))["rooms"]]' "$CFG/tx_rooms.json" 2>/dev/null || true)
+        MOUNTS=$(python3 -c 'import json,sys; [print(r["mount"]+"\t"+("1" if r.get("relay") else "0")+"\t"+r["name"]) for r in json.load(open(sys.argv[1]))["rooms"]]' "$CFG/tx_rooms.json" 2>/dev/null || true)
         # Raumliste ueber Deskriptor 3: darf_schreiben fragt in der Schleife
         # nach und laese sonst die naechste Raumzeile als Antwort.
-        while IFS=$'\t' read -r M NAME <&3; do
+        while IFS=$'\t' read -r M RELAY NAME <&3; do
             [ -z "$M" ] && continue
             E="$CFG/stream-$M.env"
             if darf_schreiben "$E"; then
                 printf 'FRN_ROOM=%s\nFRN_MOUNT=%s\nFRN_SERVER=%s\nFRN_PORT=%s\nICECAST_HOST=%s\nICECAST_PORT=%s\nICECAST_PASS=%s\n' \
                     "$NAME" "$M" "$FRN_HOST" "$FRN_PORT" "$ICE_HOST" "$ICE_PORT" "$ICE_SRC" > "$E"
+                # Ein Konto: mitlesen an der TX-Verbindung statt eigener Anmeldung
+                [ "$RELAY" = 1 ] && printf 'FRN_RELAY=/run/frn-relay/%s.sock\n' "$M" >> "$E"
                 chmod 600 "$E"
             fi
         done 3<<< "$MOUNTS"
         systemctl daemon-reload
         if ja_nein "Dienste jetzt aktivieren und starten?"; then
             systemctl enable --now frn-tx-server
-            while IFS=$'\t' read -r M NAME; do
+            while IFS=$'\t' read -r M _; do
                 [ -n "$M" ] && systemctl enable --now "frn-stream@$M"
             done <<< "$MOUNTS"
             ok "Dienste laufen – Logs: journalctl -u frn-tx-server -f"

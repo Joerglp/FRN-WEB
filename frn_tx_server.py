@@ -431,6 +431,7 @@ class FRNTXRoom:
         self.email    = email
         self.password = password
         self.callsign = callsign
+        self.stream_aus = False   # nur Docker: Empfang aus (siehe _RUNNER)
         self.aus      = False   # Ausschalter (22.12.): keine Verbindung, kein Senden
 
         self._reader: asyncio.StreamReader | None = None
@@ -1463,6 +1464,7 @@ class TXServer:
             )
             room.relay = bool(r.get("relay"))
             room.aus = bool(r.get("aus"))
+            room.stream_aus = bool(r.get("stream_aus"))
             self._anmeldeangaben_setzen(room, r)
             room.eintritt_gruss = str(r.get("eintritt_gruss") or "").strip()
             room.eintritt_gesagt = str(r.get("eintritt_gesagt") or "").strip()
@@ -1532,6 +1534,8 @@ class TXServer:
                 row["relay"] = True
             if r.aus:
                 row["aus"] = True
+            if r.stream_aus:
+                row["stream_aus"] = True
             for feld, attr, std in self._ANMELDEANGABEN:
                 if getattr(r, attr) != std:
                     row[feld] = getattr(r, attr)
@@ -15897,6 +15901,11 @@ class TXServer:
             d["stream_port"] = int((env or {}).get("FRN_PORT") or 10024) if env is not None else 0
             d["stream_aktiv"] = (await self._systemctl("is-active", "--quiet",
                                                        f"frn-stream@{mount}") == "") if env is not None else False
+            if self._RUNNER:
+                d["stream"] = not r.stream_aus
+                d["stream_server"], d["stream_port"] = r.server, r.port
+                # Ohne systemd nur im Relay-Modus bekannt (liest der Stream mit?)
+                d["stream_aktiv"] = bool(r._relay_ziele) if r.relay else None
             d["fremd"] = not self._ist_hauptserver(r.server, r.port)
             d["relay"] = r.relay
             d["aus"] = r.aus
@@ -15920,8 +15929,38 @@ class TXServer:
         gleich = a == b or (a in lokal and b in lokal)
         return gleich and int(port or 0) == int(self.args.frn_port or 0)
 
+    # Docker: frn_stream_runner.py liest tx_rooms.json selbst und gleicht die
+    # Streams alle 15 s ab -- kein systemd, keine env-Dateien.
+    _RUNNER = os.environ.get("FRN_STREAM_RUNNER") == "1"
+    _STREAM_UNIT = Path("/etc/systemd/system/frn-stream@.service")
+
     def _stream_env_pfad(self, mount: str) -> Path:
+        """Die env-Datei, die der Dienst wirklich liest: setup.sh legt
+        config/stream-<mount>.env an, aeltere Installationen env.<mount>."""
+        try:
+            m = re.search(r"^EnvironmentFile=-?(/\S*%i\S*)\s*$",
+                          self._STREAM_UNIT.read_text(encoding="utf-8"), re.M)
+            if m:
+                return Path(m.group(1).replace("%i", mount))
+        except OSError:
+            pass
         return self._STREAM_DIR / f"env.{mount}"
+
+    def _stream_env_sichern(self, mount: str) -> str:
+        """env-Datei wegraeumen (Sicherung statt Loeschen). Fehlertext oder ''."""
+        p = self._stream_env_pfad(mount)
+        ziel = Path("/opt/FRN/backups")
+        try:
+            if not ziel.is_dir():
+                ziel = p.parent / "sicherung"
+                ziel.mkdir(mode=0o700, exist_ok=True)
+            bak = ziel / f"env.{mount}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+            shutil.move(str(p), str(bak))
+            os.chmod(bak, 0o600)
+        except Exception as e:
+            log.warning("env von %s nicht verschoben: %s", mount, e)
+            return str(e)
+        return ""
 
     def _stream_env_lesen(self, mount: str) -> dict | None:
         p = self._stream_env_pfad(mount)
@@ -16114,6 +16153,12 @@ class TXServer:
     async def _stream_einrichten(self, mount: str, name: str, server: str, port: int,
                                  email: str = "", password: str = "", callsign: str = "",
                                  relay: bool = False) -> str:
+        if self._RUNNER:
+            self.rooms[mount].stream_aus = False
+            self._save_rooms()
+            if not relay and not self._ist_hauptserver(server, port):
+                return "unter Docker geht ein fremder Server nur mit „Ein Konto“"
+            return ""
         env = self._stream_env_lesen(mount) or {}
         env.update({"FRN_ROOM": name, "FRN_MOUNT": mount})
         if not env.get("ICECAST_PASS"):
@@ -16121,6 +16166,10 @@ class TXServer:
             pw = (self.cfg.get("icecast") or {}).get("source_password") or ""
             if pw:
                 env["ICECAST_PASS"] = pw
+        ice = self.cfg.get("icecast") or {}
+        for k, feld in (("ICECAST_HOST", "host"), ("ICECAST_PORT", "port")):
+            if not env.get(k) and ice.get(feld):
+                env[k] = str(ice[feld])
         if relay:
             # Ein Konto: kein eigenes Stream-Konto mehr, Zugangsdaten raus
             env["FRN_RELAY"] = str(self._relay_pfad(mount))
@@ -16129,8 +16178,8 @@ class TXServer:
             email = password = ""
         else:
             env.pop("FRN_RELAY", None)
-        if self._ist_hauptserver(server, port):
-            env.pop("FRN_SERVER", None)
+        if server.lower() in ("localhost", "127.0.0.1", "::1") and int(port) == 10024:
+            env.pop("FRN_SERVER", None)      # Vorgabe von run_stream.sh
             env.pop("FRN_PORT", None)
         else:
             env["FRN_SERVER"], env["FRN_PORT"] = server, str(int(port))
@@ -16222,17 +16271,17 @@ class TXServer:
         s_pw = str(body.get("stream_password") or "").strip()
         s_cs = str(body.get("stream_callsign") or "").strip()
         hat_env = self._stream_env_lesen(mount) is not None
-        if stream is False and hat_env:
+        if stream is False and self._RUNNER:
+            if not room.stream_aus:
+                room.stream_aus = True
+                self._save_rooms()
+                meldungen.append("Empfang aus")
+        elif stream is False and hat_env:
             fehler = await self._systemctl("disable", "--now", f"frn-stream@{mount}")
-            p = self._stream_env_pfad(mount)
-            bak = Path("/opt/FRN/backups") / f"env.{mount}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
-            try:
-                shutil.move(str(p), str(bak))
-                os.chmod(bak, 0o600)
-            except Exception as e:
-                fehler = fehler or str(e)
+            fehler = self._stream_env_sichern(mount) or fehler
             meldungen.append(f"Empfang aus{': ' + fehler if fehler else ''}")
-        elif stream is True or (hat_env and (server_neu or s_mail or relay_neu)):
+        elif stream is True or ((hat_env or (self._RUNNER and not room.stream_aus))
+                                and (server_neu or s_mail or relay_neu)):
             fehler = await self._stream_einrichten(mount, room.name, room.server, room.port,
                                                   s_mail, s_pw, s_cs, relay=room.relay)
             meldungen.append(f"Empfang {room.server}:{room.port}"
@@ -16332,12 +16381,7 @@ class TXServer:
         self._save_rooms()
         if self._stream_env_lesen(mount) is not None:
             await self._systemctl("disable", "--now", f"frn-stream@{mount}")
-            bak = Path("/opt/FRN/backups") / f"env.{mount}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
-            try:
-                shutil.move(str(self._stream_env_pfad(mount)), str(bak))
-                os.chmod(bak, 0o600)
-            except Exception as e:
-                log.warning("env.%s nicht verschoben: %s", mount, e)
+            self._stream_env_sichern(mount)
         log.info("Admin: deleted room '%s'", mount)
         return web.json_response({"ok": True})
 
@@ -16394,6 +16438,8 @@ class TXServer:
         self._konten_sofort = False
 
     async def _systemctl(self, *args) -> str:
+        if self._RUNNER and any(str(a).startswith("frn-stream@") for a in args):
+            return ""        # erledigt frn_stream_runner.py (Abgleich alle 15 s)
         if not shutil.which("systemctl"):
             return "systemctl fehlt – bitte manuell neu starten"
         p = await asyncio.create_subprocess_exec(

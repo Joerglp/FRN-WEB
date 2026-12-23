@@ -56,7 +56,8 @@ Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin �
 | KI-Funker per Telegram steuern | `voice.benachrichtigung.telegram.steuerung: true` (eigener Bot, nur die eingetragene `chat_id` darf). Befehle: `/robert an\|aus [Raum]`, `/susi an\|aus [Raum]`, `/status`, `/hilfe`. Dienst neu starten |
 | Sprachmodell wechseln / Ausweichkette ändern | Admin › System › KI-Dienste (`provider`, `ausweich_provider`, `ausweich2_provider`) |
 | Whisper wieder lokal statt GPU-Box | `whisper.remote_url` leer lassen (langsam!), zurück: `http://<GPU-Box>:9001/transcribe` |
-| Neuen FRN-Raum/Stream | Abschnitt in `config.ini` `[streams]` + `systemctl enable --now frn-stream@<name>` (+ Konto, Raum im Admin) |
+| Neuen FRN-Raum/Stream | Admin › Zugang › Räume: anlegen, der Stream-Dienst wird mit eingerichtet. Anderer FRN-Server: Adresse/Port eintragen, „Ein Konto“ lassen, Land/Stadt/Band wie registriert |
+| Raum aus-/einschalten | Admin › Zugang › Räume › ⏻ (meldet ab, stoppt `frn-stream@<raum>`; bleibt auch nach Neustart aus) |
 | Ablaufplan/Doku aktualisieren | `python3 docs/gen_einstellungen.py && python3 docs/gen_api.py`, Artifact „Vom Funkspruch ins Archiv“ pflegen |
 | Archiv-Eintrag mit Whisper prüfen | Archiv-Seite › Eintrag › „Mit Whisper testen“ (Admin-Login nötig, sonst „unauthorized“) |
 

@@ -9,6 +9,8 @@ Browser-basierter **PTT-Sender, Stream-Empfänger und Gesprächsarchiv** für da
 - **Schnell-Satz-Buttons** — vordefinierte Phrasen per Knopfdruck senden; eigene Sprachaufnahme pro Button, grüner Punkt zeigt eigene Aufnahme an
 - **Login** — mit lokalem Account (`tx_users.json`) oder direkt mit FRN-Zugangsdaten
 - **Admin-Panel** — Benutzer, Räume und FRN-Server live verwalten ohne Server-Neustart
+- **Mit oder ohne eigenen FRN-Server** — auch als reiner Client auf einem fremden FRN-Server nutzbar, ein FRN-Konto pro Raum reicht
+- **Mehrere FRN-Server gleichzeitig** — jeder Raum kann auf einem anderen Server liegen und lässt sich einzeln ein- und ausschalten
 - **FRN-Server wechseln** — direkt aus dem Browser auf einen anderen FRN-Server umschalten
 - **FRN-Konto registrieren** — neues FRN-Konto direkt aus dem Browser beantragen
 - **Auto-Discovery** — Räume automatisch vom FRN-Server lesen, keine feste Raumliste nötig
@@ -32,7 +34,26 @@ Browser-basierter **PTT-Sender, Stream-Empfänger und Gesprächsarchiv** für da
 - **Zentrale FRN-Konten** — Zugangsdaten an einer Stelle, Zuordnung zu Räumen im Admin-Panel
 - **Docker-Support** — kompletter Stack mit `docker compose up`
 
-## Zwei Betriebsarten: Basis oder mit KI
+## Eigener FRN-Server oder nur Client
+
+FRN-WEB braucht **keinen eigenen FRN-Server**. `setup.sh` fragt, wie du es nutzen willst:
+
+| | **Eigener FRN-Server** | **Nur Client** |
+|---|---|---|
+| FRN_Server.jar | läuft bei dir | nicht nötig |
+| Räume | auf deinem Server | auf einem fremden FRN-Server |
+| FRN-Konten pro Raum | 2 (Senden + Mithören), oder 1 | **1**, wie beim normalen FRN-Client |
+| Mithören, Senden, Archiv, KI | ✅ | ✅ |
+| Anmeldedaten (Name, Land, Stadt, Band) | frei wählbar | wie beim SystemManager registriert |
+
+Beides lässt sich mischen: Zu den Räumen auf dem Hauptserver kannst du im
+Admin-Panel weitere Räume auf anderen FRN-Servern anlegen, siehe
+[Räume auf anderen FRN-Servern](#räume-auf-anderen-frn-servern).
+
+> **Zu Gast auf einem fremden Server:** FRN-WEB zeichnet Durchsagen auf, und
+> der KI-Funker kann dort selbst senden. Kläre beides vorher mit dem Betreiber.
+
+## Zwei Varianten: Basis oder mit KI
 
 FRN-WEB läuft in **einer** Codebasis, die KI-Funktionen sind ein optionaler Zusatz — niemand muss sie nutzen. Welche Variante du fährst, entscheidet allein die Konfiguration; es gibt keinen zweiten Branch und keinen getrennten Download.
 
@@ -51,7 +72,8 @@ Die KI-Server (Whisper, Voice-TTS, Ollama) laufen als **eigenständige Dienste**
 
 ## Voraussetzungen
 
-- Laufender **FRN_Server** (Java JAR, nicht in diesem Repo enthalten)
+- Ein erreichbarer **FRN-Server** – ein eigener (Java JAR, nicht in diesem Repo enthalten) oder ein fremder
+- Pro Raum mindestens ein beim SystemManager registriertes **FRN-Konto**
 - **Icecast2** — im Docker-Stack enthalten, oder extern
 - Python 3.13 (Debian 13, so im Betrieb getestet; mindestens 3.10) mit den Paketen aus `requirements.txt`
 - `libgsm1` und `ffmpeg` installiert
@@ -68,10 +90,10 @@ Das Skript führt in sieben Schritten durch die Einrichtung und legt alles unter
 
 1. **Betriebsart** – Docker oder nativ (Python + systemd, z. B. Raspberry Pi). Prüft Docker bzw. Python ≥ 3.10, `ffmpeg`, `libgsm1` und die Python-Pakete; Fehlendes kann es per `apt` nachinstallieren.
 2. **Basis oder mit KI** – kopiert die passende Vorlage nach `config/config.json`. Bei „Mit KI“ fragt es danach das Sprachmodell des KI-Funkers ab (Claude, Mistral, Gemini oder eigener Ollama-Server, dazu optional ein Ersatzmodell) und trägt den Schlüssel direkt in die Config ein (Rechte 600); „später im Admin“ ist möglich.
-3. **FRN-Server** – Adresse und Port, mit Verbindungstest.
+3. **FRN-Server** – eigener Server oder „Nur Client“ auf einem fremden, Adresse und Port mit Verbindungstest.
 4. **Icecast und Oberfläche** – bei Docker zufällige Icecast-Passwörter in `config/icecast.xml`, nativ wird das Passwort aus `/etc/icecast2/icecast.xml` übernommen.
 5. **Admin-Konto** für die Weboberfläche (Passwort als PBKDF2-Hash in `config/tx_users.json`).
-6. **Räume und FRN-Konten** – pro Raum ein TX- und ein Stream-Konto (siehe [FRN-Konten](#frn-konten)).
+6. **Räume und FRN-Konten** – bei „Nur Client“ ein Konto pro Raum samt Land, Stadt und Band der Registrierung; beim eigenen Server wahlweise ein oder zwei Konten (siehe [FRN-Konten](#frn-konten)).
 7. **Starten** – Docker: `.env` schreiben und `docker compose up -d --build`; nativ: systemd-Dienste `frn-tx-server` und `frn-stream@<raum>` anlegen und starten.
 
 Vorhandene Dateien werden nur nach Rückfrage überschrieben und vorher gesichert (`*.bak-DATUM`), das Skript kann also gefahrlos erneut laufen – z. B. um Räume neu zu erfassen. Danach erreichbar unter:
@@ -83,9 +105,10 @@ Vorhandene Dateien werden nur nach Rückfrage überschrieben und vorher gesicher
 > **Tester gesucht:** Im Produktivbetrieb läuft alles per systemd. Für Docker
 > geprüft sind der Bau des TX-Images (Raspberry Pi 5, ARM64), die Kontenauflösung
 > im Container und `docker compose config`; `setup.sh` ist in beiden Zweigen
-> mit Testdaten durchgelaufen. Der komplette Stack mit `docker compose up` –
-> FRN_Server, Icecast, Streams, Aufnahme und Transkription zusammen – ist
-> **noch nicht im Echtbetrieb getestet**. Wer es ausprobiert, gibt bitte in
+> mit Testdaten durchgelaufen. Als „Nur Client“ liefen TX-Server, Streams und
+> Icecast zusammen gegen einen nachgestellten FRN-Server (Anmeldung, MP3-Stream,
+> Räume anlegen/schalten/löschen). Mit echtem FRN-Server und mit dem
+> Whisper-Container ist der Stack **noch nicht im Echtbetrieb getestet**. Wer es ausprobiert, gibt bitte in
 > [Issue #1](https://github.com/Joerglp/FRN-WEB/issues/1) Bescheid. Interessant sind vor allem:
 >
 > - Läuft `./setup.sh` bei dir ohne Stolpern durch?
@@ -134,7 +157,7 @@ python3 frn_tx_server.py --config config/config.json \
 
 | Schlüssel | Beschreibung |
 |-----------|-------------|
-| `frn.server` | Adresse des FRN_Server.jar |
+| `frn.server` | Adresse des Haupt-FRN-Servers (eigener oder fremder) |
 | `frn.port` | Port des FRN_Server (Standard: 10024) |
 | `frn.tx_timeout` | Max. Sendezeit in Sekunden, TOT-Countdown (Standard: 180) |
 | `icecast.host` | Icecast-Adresse |
@@ -159,22 +182,37 @@ Oder über das Admin-Panel im Browser (⚙ ADMIN nach Login).
 
 ### `config/tx_rooms.json`
 
-Raumliste (Mount, FRN-Raumname, Anzeigename). Die Zugangsdaten stehen nicht
-hier, sondern zentral (siehe unten). Ohne Räume und mit gesetztem
-`frn_stream_account` entdeckt der Server die Räume beim Start selbst.
+Raumliste (Mount, FRN-Raumname, Anzeigename). Die Zugangsdaten der Räume auf
+dem Hauptserver stehen nicht hier, sondern zentral (siehe unten). Ohne Räume
+und mit gesetztem `frn_stream_account` entdeckt der Server die Räume beim Start
+selbst. Zusätzliche Felder je Raum, alle auch im Admin-Panel einstellbar:
+
+| Feld | Bedeutung |
+|------|-----------|
+| `relay` | `true` = ein Konto: Empfang läuft über die TX-Verbindung |
+| `aus` | `true` = Raum ausgeschaltet (abgemeldet, kein Empfang, kein Senden) |
+| `frn_server`, `frn_port` | anderer FRN-Server für diesen Raum |
+| `frn_land`, `frn_stadt`, `frn_band` | Anmeldeangaben wie bei der Registrierung |
+| `password` | nur bei Räumen auf einem anderen Server (Klartext, Datei-Rechte 600) |
 
 ### FRN-Konten
 
-Jeder Raum braucht **zwei** beim SystemManager registrierte FRN-Konten:
+Ein FRN-Konto darf nur **einmal gleichzeitig** angemeldet sein – ein zweiter
+Login mit denselben Daten wird mit `AL=BLOCK` abgewiesen. Deshalb braucht jeder
+Raum sein eigenes Konto, und dein FRN-Client darf nicht nebenher mit demselben
+Konto laufen. Pro Raum gibt es zwei Möglichkeiten:
+
+**Ein Konto** (`relay`, Vorgabe bei „Nur Client“): Die Sendeverbindung bleibt
+dauerhaft im Raum und gibt den empfangenen Ton über einen lokalen Socket
+(`/run/frn-relay/<mount>.sock`) an Stream und Aufnahme weiter.
+
+**Zwei Konten** (Vorgabe beim eigenen Server): Senden und Mithören sind
+getrennt angemeldet, das Senden nur bei Bedarf.
 
 | Rolle | Wofür | Beispielname |
 |-------|-------|--------------|
 | **TX** | Senden aus dem Browser, KI-Funker | `Web-Funk, Quasel-Ecke` |
 | **Stream** | Mithören, Icecast, Aufnahme fürs Archiv | `Webradio, Quasel-Ecke` |
-
-Ein FRN-Konto darf nur **einmal gleichzeitig** angemeldet sein – ein zweiter
-Login mit denselben Daten wird mit `AL=BLOCK` abgewiesen. Deshalb kann auch
-nicht ein Konto für mehrere Räume dienen.
 
 Die Zugangsdaten stehen an **einer** Stelle:
 
@@ -182,7 +220,7 @@ Die Zugangsdaten stehen an **einer** Stelle:
   `config/frn_konten.xml`, oder bei eigenem FRN-Server dessen
   `acl/FRNPasswd.xml`.
 - **`config/konten.json`** (ohne Passwörter) ordnet die Konten zu: pro Raum
-  `stream` und `tx`, dazu optional das Konto, mit dem sich der eigene
+  `tx` und (bei zwei Konten) `stream`, dazu optional das Konto, mit dem sich der eigene
   FRN-Server beim SystemManager anmeldet (`server`), und Repeater-Konten.
 
 ```json
@@ -200,11 +238,29 @@ also nicht auf die eigenen Streams, egal wie die Konten heißen. Ändern lässt
 sich alles im Admin-Panel unter **Zugang → FRN-Konten**: Konten zuordnen,
 umbenennen, Passwort setzen, sperren, anlegen. Übernommen wird bei Funkstille
 (4 Minuten ohne Durchsage): Stream-Dienste und FRN-Server starten dann neu,
-TX-Konten verbinden sich neu. Docker hat kein systemd – dort nach einer
-Änderung `docker compose restart frn-streams`.
+TX-Konten verbinden sich neu. Unter Docker gleicht der Container `frn-streams`
+Räume und Konten alle 15 Sekunden selbst ab, ein Neustart ist nicht nötig.
 
 Fehlt `konten.json`, gilt das alte Verhalten (Zugangsdaten in `tx_rooms.json`
 bzw. als Aufrufparameter von `run_stream.sh`).
+
+### Räume auf anderen FRN-Servern
+
+Im Admin-Panel unter **Zugang → Räume** einen Raum anlegen und Adresse und Port
+des anderen Servers eintragen:
+
+- **Ein Konto für Senden und Empfang** ist dann vorausgewählt. Mit getrennten
+  Konten geht es auch, aber nicht unter Docker.
+- Das Konto wird direkt beim Raum eingetragen. Die zentralen Konten gelten nur
+  für den Hauptserver und werden nie an einen anderen Server geschickt.
+- **Name, Land, Stadt und Band** müssen zur Registrierung passen. Der Server
+  prüft sie: `AL=WRONG` deutet auf Name, E-Mail oder Passwort, `AL=BLOCK` auf
+  Land, Stadt oder Band – oder das Konto ist gerade anderswo angemeldet.
+- Raumnamen müssen über alle Server hinweg eindeutig sein.
+- **⏻** schaltet einen Raum aus (abmelden, kein Empfang, kein Senden) und wieder
+  ein; die Einstellungen bleiben erhalten.
+- Für den KI-Funker lassen sich je Raum eine Begrüßung beim Betreten und ein
+  Abschied nach einigen Durchsagen hinterlegen.
 
 ## Admin-Panel
 
@@ -213,7 +269,7 @@ Nach Login mit einem Admin-Account: **⚙ ADMIN**-Button oben rechts. Die Reiter
 | Gruppe | Reiter |
 |--------|--------|
 | Übersicht | Zustand aller Räume, Dienste und KI-Funker auf einen Blick |
-| Zugang | **Benutzer** (Web-Logins) · **Räume** (TX-Räume, live) · **FRN-Konten** (zentrale Konten, siehe oben) · **FRN-Server** (Server wechseln, Konto beim SystemManager beantragen) · **Crosslink** |
+| Zugang | **Benutzer** (Web-Logins) · **Räume** (anlegen, ändern, ein-/ausschalten, auch auf anderen FRN-Servern) · **FRN-Konten** (zentrale Konten, siehe oben) · **FRN-Server** (Server wechseln, Konto beim SystemManager beantragen) · **Crosslink** |
 | Robert | KI-Funker, Gespräche analysieren, kompletter Prompt, Namens-Antwort |
 | Funk & Audio | Transkription & Archiv, Sprecher-Erkennung |
 | System | KI-Dienste, Dienste & Geräte, Räume & Verbindungen, Ablaufverfolgung |
@@ -387,7 +443,7 @@ Browser
   │  WebSocket (PCM audio)              HTTP (Audio-Stream)
   │  HTTP (Archiv, Admin-API, /status)         ▲
   ▼                                            │
-frn_tx_server.py ──── TX0/TX1 ────► FRN_Server.jar :10024
+frn_tx_server.py ──── TX0/TX1 ────► FRN-Server (eigener oder fremder) :10024
   │  (HTTP + WS, :8765)                        │
   │        ▲                          (Audio-Routing)
   │        │ POST /api/intern/sprechbeginn (nur localhost)
@@ -417,6 +473,8 @@ frn_tx_server.py ──── TX0/TX1 ────► FRN_Server.jar :10024
   │      ▼
   │   Antwort als Funkspruch (TX) zurück in den Raum
   │
+  ├── „Ein Konto“: TX-Verbindung → /run/frn-relay/<mount>.sock → frn_stream.py --relay
+  │
   └── (Docker) frn_stream_runner.py — startet alle Streams, Watchdog
 ```
 
@@ -432,7 +490,8 @@ Die GPU-Dienste (Whisper, XTTS, Piper, ECAPA, LLM) laufen optional auf einer sep
 ```
 
 Stream-Dienst (Auszug); Raum und Icecast-Daten kommen aus
-`config/stream-<mount>.env`, die FRN-Zugangsdaten aus `konten.json`:
+`config/stream-<mount>.env`, die FRN-Zugangsdaten aus `konten.json`. Bei „Ein
+Konto“ steht dort `FRN_RELAY`, dann meldet sich der Stream nicht selbst an:
 
 ```ini
 [Service]

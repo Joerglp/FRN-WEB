@@ -5319,7 +5319,7 @@ async function loadRooms() {
       <td>${esc(room.name)}${room.aus ? ' <small style="color:#e57373">AUS</small>' : ""}</td>
       <td><small>${esc(room.callsign)}</small></td>
       <td><small>${esc(room.frn_server)}:${esc(String(room.frn_port))}${room.fremd ? " 🌐" : ""}</small></td>
-      <td><small>${room.stream ? (room.stream_aktiv ? "🟢 " : "🔴 ") + (room.relay ? "über TX (ein Konto)" : esc(room.stream_server) + ":" + esc(String(room.stream_port))) : "–"}</small></td>
+      <td><small>${room.stream ? (room.stream_aktiv === null ? "⚪ " : room.stream_aktiv ? "🟢 " : "🔴 ") + (room.relay ? "über TX (ein Konto)" : esc(room.stream_server) + ":" + esc(String(room.stream_port))) : "–"}</small></td>
       <td><button class="btn-icon" title="${room.aus ? "Raum ist AUS – einschalten" : "Raum ausschalten (abmelden)"}"
                   style="color:${room.aus ? "#e57373" : "#81c784"}"
                   onclick="schalteRoom(${escJs(room.mount)}, ${room.aus ? "false" : "true"})">⏻</button>

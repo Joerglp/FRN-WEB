@@ -12,12 +12,12 @@ services:
       # Stelle stillschweigend einen Ordner anzulegen.
       - type: bind
         source: ./config/icecast.xml
-        target: /etc/icecast2/icecast.xml
+        target: /etc/icecast.xml      # Pfad dieses Images
         read_only: true
         bind:
           create_host_path: false
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8000/"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000"]   # kein curl im Image
       interval: 10s
       timeout: 5s
       retries: 5
@@ -62,8 +62,10 @@ services:
       - frn-recordings:/opt/FRN/recordings        # WAV-Aufnahmen
       - frn-archive:/opt/FRN/archive              # SQLite DB + Opus-Dateien
       - frn-daten:/app/daten                      # Nachrichten, Rückblick, Stimmproben, stimmen_ref/ …
+      - frn-relay:/run/frn-relay                  # „Ein Konto“: Unix-Sockets zu frn-streams
     environment:
       - PYTHONUNBUFFERED=1
+      - FRN_STREAM_RUNNER=1                       # Streams steuert frn-streams, nicht systemd
       # Externer Whisper-Server überschreibt den lokalen whisper-Service:
       - WHISPER_REMOTE_URL=${WHISPER_REMOTE_URL:-http://whisper:9001/transcribe}
     extra_hosts:
@@ -98,6 +100,7 @@ services:
     volumes:
       - ./config:/app/config
       - frn-recordings:/opt/FRN/recordings
+      - frn-relay:/run/frn-relay
     environment:
       - PYTHONUNBUFFERED=1
       - ICECAST_HOST=icecast
@@ -112,4 +115,5 @@ volumes:
   frn-recordings:    # WAV-Aufnahmen (temporär, werden nach Transkription behalten)
   frn-archive:       # SQLite-Datenbank + Opus-Audiodateien (persistent!)
   frn-daten:         # Laufzeit-Daten des TX-Servers (persistent!)
+  frn-relay:         # Sockets für „Ein Konto“ (kein Inhalt zum Sichern)
   whisper-cache:     # Whisper-Modell-Cache (einmaliger Download ~1.5 GB für medium)
