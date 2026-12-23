@@ -42,10 +42,12 @@ reiter_name = {}
 gruppe_von = {}
 m = re.search(r"const ADMIN_GROUPS = \[(.*?)\n\];", HTML, re.S)
 for g in re.finditer(r'label:\s*"([^"]+)",\s*tabs:\s*\[(.*?)\]\},?\n', m.group(1), re.S):
-    for t in re.finditer(r'\["(\w+)",\s*"([^"]+)"\]', g.group(2)):
+    for t in re.finditer(r'\["([\w:]+)",\s*"([^"]+)"\]', g.group(2)):
         reiter_name[t.group(1)] = t.group(2); gruppe_von[t.group(1)] = g.group(1)
-tab_start = [(i, mm.group(1)) for i, l in enumerate(HLINES)
-             if (mm := re.search(r'id="admin-tab-(\w+)" class="admin-tab-content[^"]*"', l))]
+# "bot:quellen" = Bereich bot-sub-quellen im Reiter admin-tab-bot ("verhalten" ist der erste und heisst "bot")
+tab_start = [(i, mm.group(1) if mm.group(1) else
+              "bot" if mm.group(2) == "verhalten" else "bot:" + mm.group(2)) for i, l in enumerate(HLINES)
+             if (mm := re.search(r'id="(?:admin-tab-(\w+)" class="admin-tab-content|bot-sub-(\w+)" class="bot-subtab-content)[^"]*"', l))]
 def reiter_zu_zeile(i):
     r = None
     for z, n in tab_start:

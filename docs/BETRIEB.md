@@ -31,7 +31,7 @@ Python-Syntax vor dem Neustart prüfen: `python3 -c "import ast;ast.parse(open('
 | Transkription (Whisper-Läufe, Verlässlichkeit) | `/opt/FRN/stream/transcription.log` |
 | FRN-Server | `/opt/FRN/logs/server.log` (stündlich rotiert) |
 | Bot-Antworten / Spielwiese (Rohdaten zum Auswerten) | `bot_replies.jsonl`, `spiel_debug.jsonl` in `/opt/FRN/stream/` |
-| Claude-Verbrauch (Kosten) | `claude_usage.json`, Admin › KI-Dienste |
+| Claude-Verbrauch (Kosten) | `claude_usage.json`, Admin › KI-Technik › Antwort-Kette & Dienste |
 | GPU-Box-Dienste | dort: `journalctl -u whisper-api` usw., `~/ecapa_server.log`, `/tmp/denoise.log` |
 
 Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin › System › Ablaufverfolgung (Weg eines einzelnen Spruchs durch die Bot-Entscheidung).
@@ -48,13 +48,13 @@ Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin �
 
 | Aufgabe | Wie |
 |---|---|
-| Robert/Susi an- oder ausschalten | Admin › Robert › KI-Funker (`enabled`), oder je Raum in der Raumtabelle |
+| Robert/Susi an- oder ausschalten | Admin › Robert › Verhalten (`enabled`), oder je Raum in der Raumtabelle |
 | Meldung, wenn ein KI-Funker aus-/eingeschaltet wird | `voice.benachrichtigung` in `config.json`: Telegram (`token`, `chat_id`) und/oder Webhook (`url`, optional `secret` als Header `X-FRN-Token`), Vorlage in `config/config.ai.json.example`. Webhook-Inhalt: `event` (`bot_off`/`bot_on`), `bot`, `room`, `source`, `text`, `time`. Dienst neu starten |
 | Störungsmeldung (GPU-Box-Dienste, Repeater, Antwort-Kette) | gleicher Block `voice.benachrichtigung`, `bei` um `stoerung` und `behoben` ergänzen. Geprüft wird jede Minute: Sprachmodell, Whisper und XTTS der GPU-Box (Meldung nach 3 Fehlversuchen), Repeater (Gateway) länger als 5 min aus dem Raum, alle Stufen der Antwort-Kette ohne Antwort (3× in Folge). Webhook-`event`: `stoerung`/`behoben`. Repeater-Pi: `docs/PI-REPEATER.md` |
 | OpenRouter-Modell weg | Verschwindet ein eingestelltes `:free`-Modell, meldet der Server per Telegram (Ereignis `stoerung`) und bietet die aktuellen Gratis-Modelle als Tasten an (braucht `telegram.steuerung`). Ein Tastendruck ersetzt das Modell in `openrouter_model` und in den Ketten-Stufen und speichert es in der `config.json`. Bis dahin nimmt der Funker automatisch ein Ersatzmodell. Je Modell höchstens alle 6 h |
-| Antwortzeiten der Modelle | Admin › System › KI-Dienste › „Antwortzeiten der Anbieter“ (Median, 95 %, Quote je Anbieter; Rohdaten `llm_zeiten.jsonl`) |
+| Antwortzeiten der Modelle | Admin › KI-Technik › Antwort-Kette & Dienste › „Antwortzeiten der Anbieter“ (Median, 95 %, Quote je Anbieter; Rohdaten `llm_zeiten.jsonl`) |
 | KI-Funker per Telegram steuern | `voice.benachrichtigung.telegram.steuerung: true` (eigener Bot, nur die eingetragene `chat_id` darf). Befehle: `/robert an\|aus [Raum]`, `/susi an\|aus [Raum]`, `/status`, `/hilfe`. Dienst neu starten |
-| Sprachmodell wechseln / Ausweichkette ändern | Admin › System › KI-Dienste (`provider`, `ausweich_provider`, `ausweich2_provider`) |
+| Sprachmodell wechseln / Ausweichkette ändern | Admin › KI-Technik › Antwort-Kette & Dienste (`provider`, `ausweich_provider`, `ausweich2_provider`) |
 | Whisper wieder lokal statt GPU-Box | `whisper.remote_url` leer lassen (langsam!), zurück: `http://<GPU-Box>:9001/transcribe` |
 | Neuen FRN-Raum/Stream | Admin › Zugang › Räume: anlegen, der Stream-Dienst wird mit eingerichtet. Anderer FRN-Server: Adresse/Port eintragen, „Ein Konto“ lassen, Land/Stadt/Band wie registriert |
 | Raum aus-/einschalten | Admin › Zugang › Räume › ⏻ (meldet ab, stoppt `frn-stream@<raum>`; bleibt auch nach Neustart aus) |

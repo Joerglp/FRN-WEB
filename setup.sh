@@ -598,6 +598,6 @@ ${B}${G}Fertig.${N}
 
 Nächste Schritte:
   • Admin-Panel → Zugang → FRN-Konten: Konten und Räume prüfen/ändern
-  • Mit KI: Admin-Panel → KI-Dienste, Adressen von Whisper/TTS/LLM eintragen
+  • Mit KI: Admin-Panel → KI-Technik, Adressen von Whisper/TTS/LLM eintragen
   • Ausführliche Anleitung: README.md
 EOF

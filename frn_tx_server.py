@@ -16807,7 +16807,7 @@ class TXServer:
             if not isinstance(b, dict) or not b.get("id"):
                 continue
             groups.append(
-            {"title": f"KI-Funkerin/-Funker ({b.get('name') or b['id']})", "tab": "bot",
+            {"title": f"KI-Funkerin/-Funker ({b.get('name') or b['id']})", "tab": "bot:sprache",
              "icon": "🤖",
              "items": [
                 ("Aktiv",          ("AN" if b.get("enabled") else "AUS") + (
@@ -16854,10 +16854,10 @@ class TXServer:
                 je_raum.append((f"Gruppe {g}", ", ".join(rs) + " (eigenes Notizbuch und Rückblick)", None))
         if not je_raum:
             je_raum.append(("Abweichungen", "keine, überall gelten die Grundwerte", None))
-        groups.append({"title": "KI-Funker je Raum", "tab": "bot", "icon": "🏠",
+        groups.append({"title": "KI-Funker je Raum", "tab": "bot:raeume", "icon": "🏠",
                        "items": je_raum})
         groups += [
-            {"title": "Roberts Quellen", "tab": "bot", "icon": "📰",
+            {"title": "Roberts Quellen", "tab": "bot:quellen", "icon": "📰",
              "items": [
                 ("Tagesprogramm",   "AN" if bot.get("tagesprogramm_enabled") else "AUS",
                                     bool(bot.get("tagesprogramm_enabled"))),
@@ -16879,7 +16879,7 @@ class TXServer:
                 ("KI-Server",   _host(ar.get("ollama_url")), None),
                 ("Cooldown",    f"{int(ar.get('cooldown_s', 0))} s", None),
              ]},
-            {"title": "Stimme (Text-zu-Sprache)", "tab": None, "icon": "🎙",
+            {"title": "Stimme (Text-zu-Sprache)", "tab": "bot:stimme", "icon": "🎙",
              "items": [
                 ("Aktiv",   "AN" if voice.get("enabled") else "AUS",
                             bool(voice.get("enabled"))),

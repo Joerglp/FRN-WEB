@@ -76,14 +76,14 @@ In `frn_tx_server.py` gibt es **eine** Klasse `TXServer` (ab ca. Zeile 1030) und
 
 | Symptom | Zuerst ansehen |
 |---|---|
-| Robert antwortet nicht | Admin › Robert › KI-Funker: `enabled`, Raum in `rooms`, `only_when_addressed`; `cooldown_s`; Debug-Seite (Ablaufverfolgung); `_bot_observe` |
+| Robert antwortet nicht | Admin › Robert › Verhalten: `enabled`, Raum in `rooms`, `only_when_addressed`; `cooldown_s`; Debug-Seite (Ablaufverfolgung); `_bot_observe` |
 | Robert antwortet ungefragt | `only_when_addressed`, Anschlussfenster `follow_up_window_s/_max`, `_nur_erwaehnt`, Ruf nach Stille `silence_call_threshold_s` |
 | Antwort kommt zu spät / auf Altes | `antwort_verfall_s`, `max_transcript_age_s`, Modellkette und `ausweich_nach_s`, `_Vorstart` |
 | Antwort klingt falsch / erfindet | `persona`, `system_prompt`, `temperature`, Admin › Kompletter Prompt, `_bot_build_prompt` |
 | Falsch verstanden (Whisper) | Archiv „Mit Whisper testen“, Hotwords/Prompt in `whisper.*`, Rohdatei `recordings/raw/` vs. aufbereitet |
 | Archiv ohne Ton / ohne Hörfassung | `frn_archive.add_entry`, `archive_denoise` (GPU-Box 9007), `recordings/` |
 | Stimme klingt falsch | `tts_engine`, `xtts_speaker` (Robert/Susi je eigener), `speaker`, `_xtts_ist_aktiv`; Emotionen wirken nur mit Piper |
-| Sprachmodell hakt | Admin › KI-Dienste, `provider`, `ausweich_provider/ausweich2`; GPU-Box-Auslastung; `claude_usage.json` |
+| Sprachmodell hakt | Admin › KI-Technik › Antwort-Kette & Dienste, `provider`, `ausweich_provider/ausweich2`; GPU-Box-Auslastung; `claude_usage.json` |
 | Funk-Gegenstelle hört nichts | FRN-Konto (Admin › FRN-Konten), `FRNTXRoom.request_tx` (TX wird nur einzeln vergeben, wartet bis 15 s) |
 | Keine Verbindung zur GPU-Box | MTU-Blackhole (Pakete > 1408 Byte), Host-Route im NetworkManager |
 | Anmeldung „unauthorized“ | Login-Token abgelaufen → neu anmelden (`tx_tokens.json`) |

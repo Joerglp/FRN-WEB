@@ -435,11 +435,13 @@ audio {
   position: fixed; inset: 0; z-index: 1000;
   background: rgba(0,0,0,0.85);
   backdrop-filter: blur(4px);
-  align-items: flex-start; justify-content: center;
+  align-items: stretch; justify-content: center;
   padding: 20px 12px calc(20px + env(safe-area-inset-bottom));
-  overflow-y: auto;
+  overflow: hidden;
 }
 #admin-overlay.open { display: flex; }
+/* Seite dahinter festhalten, solange das Panel offen ist */
+html.admin-auf, html.admin-auf body { overflow: hidden; }
 /* Seitenleiste von rechts: ab 900 px Breite rueckt die Seite zusammen und beides
    steht nebeneinander, darunter (Handy) legt sich die Leiste ueber die Seite. */
 #last-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 900;
@@ -466,10 +468,17 @@ body { transition: margin .25s ease; }
 .admin-panel {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 16px; width: 100%; max-width: 960px;
-  overflow: hidden; flex-shrink: 0;
+  border-radius: 16px; width: 100%; max-width: 1040px;
+  overflow: hidden; display: flex; flex-direction: column; min-height: 0;
   box-shadow: 0 24px 80px rgba(0,0,0,0.8), 0 0 0 1px rgba(79,195,247,0.1);
 }
+
+/* Nur dieser Bereich scrollt: Kopf und Menü bleiben stehen, .adm-savebar klebt unten */
+.admin-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+.admin-panel > .admin-header, .admin-panel > .admin-nav { flex: 0 0 auto; }
 
 .admin-header {
   display: flex; align-items: center;
@@ -621,10 +630,52 @@ body { transition: margin .25s ease; }
 .adm-chip:has(input:checked) { border-color: var(--accent); color: var(--accent); background: rgba(79,195,247,0.08); }
 .adm-chip input { accent-color: var(--accent); }
 .adm-savebar {
-  position: sticky; bottom: 0; margin: 18px -20px -20px; padding: 12px 20px;
-  background: linear-gradient(0deg, var(--panel) 70%, rgba(20,28,43,0)); display: flex;
-  align-items: center; gap: 14px; z-index: 2;
+  position: sticky; bottom: 0; margin: 18px -20px -20px; padding: 10px 20px;
+  background: var(--panel); border-top: 1px solid var(--border); display: flex;
+  align-items: center; gap: 14px; z-index: 5; flex-wrap: wrap;
 }
+.adm-savebar.mitte { margin-bottom: 18px; border-bottom: 1px solid var(--border); }
+.adm-offen { display: none; color: #f0b429; font-size: .82rem; }
+.admin-tab-content.offen .adm-offen { display: inline; }
+.admin-tab.offen::after, .admin-group.offen::after { content: "●"; color: #f0b429; margin-left: 6px; font-size: .7em; }
+
+/* Aufklappbare Karten: Tippen auf den Titel */
+.adm-card[data-klapp] > .adm-card-title { cursor: pointer; margin: -14px -16px 0; padding: 14px 16px; user-select: none; -webkit-user-select: none; }
+.adm-card[data-klapp] > .adm-card-title::after { content: "▾"; margin-left: auto; font-size: 1.1rem; line-height: 1; }
+.adm-card[data-klapp].zu > .adm-card-title::after { content: "▸"; }
+.adm-card[data-klapp].zu > .adm-card-title { margin-bottom: -14px; }
+.adm-card[data-klapp].zu > :not(.adm-card-title) { display: none !important; }
+.adm-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+/* Zustand des ersten Schalters schon im zugeklappten Titel */
+.adm-card[data-schalter] > .adm-card-title::before { order: 5; content: "aus"; color: var(--muted); letter-spacing: 0; text-transform: none;
+  border: 1px solid var(--border); border-radius: 10px; padding: 1px 9px; }
+.adm-card[data-schalter]:has(> .adm-sw:first-of-type input:checked) > .adm-card-title::before { content: "an"; color: var(--green2); border-color: var(--green); }
+.adm-card[data-schalter] > .adm-card-title::after { order: 6; margin-left: auto; }
+
+/* Lange Erklärungen stehen hinter „Erklärung" */
+.adm-hilfe { margin: 4px 0 12px; }
+.adm-hilfe > summary { cursor: pointer; color: var(--accent); font-size: .82rem; padding: 4px 0; list-style: none; width: max-content; }
+.adm-hilfe > summary::-webkit-details-marker { display: none; }
+.adm-hilfe > summary::before { content: "ⓘ"; margin-right: 6px; }
+.adm-hilfe[open] > summary::before { content: "▾"; }
+
+/* Übersicht: Zustand oben, Einstellungen als Raster darunter */
+.ov-raum { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid rgba(42,63,95,.5); }
+.ov-raum:first-of-type { border-top: none; }
+.ov-raum .n { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ov-raum .n small { display: block; font-weight: 400; color: var(--muted); font-size: .82rem; }
+.ov-punkt { flex: 0 0 12px; height: 12px; border-radius: 50%; background: var(--dim); border: 1px solid var(--muted); }
+.ov-punkt.ok { background: var(--green); border-color: var(--green); }
+.ov-punkt.fehler { background: var(--red); border-color: var(--red); }
+.ov-punkt.warn { background: #f0b429; border-color: #f0b429; }
+.ov-raster { columns: 2 320px; column-gap: 12px; }
+.ov-raster .ov-card { break-inside: avoid; }
+.raum-schalter { flex: 0 0 auto; min-width: 72px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border);
+  background: none; color: var(--muted); font: 600 .86rem 'Rajdhani', sans-serif; cursor: pointer; white-space: nowrap; }
+.raum-schalter.an { color: var(--green2); border-color: var(--green); }
+.raum-schalter.aus { color: #ff9a97; border-color: var(--red); }
+.adm-knoepfe { display: flex; gap: 8px; align-items: center; }
+#ki-zeiten, #ki-kosten, #gb-dienste { overflow-x: auto; }
 .adm-savebar .admin-msg { margin: 0; }
 .adm-pill {
   display: inline-block; font-family: 'Share Tech Mono', monospace; font-size: .62rem;
@@ -637,8 +688,20 @@ body { transition: margin .25s ease; }
   .admin-group { padding: 6px 10px; font-size: .85rem; }
   .admin-group .ag-label { display: none; }
   .admin-group.active .ag-label { display: inline; }
-  .adm-savebar { margin: 18px -14px -14px; padding: 10px 14px; }
+  .admin-tab-content { padding: 14px; }
+  .adm-savebar { margin: 18px -14px -14px; padding: 8px 14px; }
 }
+/* Schmale Schirme: Panel nutzt den ganzen Schirm, Menüs in einer Zeile zum Wischen */
+@media (max-width: 900px) {
+  #admin-overlay { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .admin-panel { border-radius: 0; border-left: none; border-right: none; }
+  .admin-header { padding: 6px 14px; }
+  .admin-groups { padding: 6px 8px 0; }
+}
+.admin-groups, .admin-nav .admin-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.admin-groups::-webkit-scrollbar, .admin-nav .admin-tabs::-webkit-scrollbar { display: none; }
+.admin-group { flex: 0 0 auto; }
+@media (max-width: 1000px) { .admin-group { padding: 7px 10px; } }
 
 /* Admin tables */
 .admin-table {
@@ -657,6 +720,28 @@ body { transition: margin .25s ease; }
 }
 .admin-table tr:last-child td { border-bottom: none; }
 .admin-table tr:hover td { background: rgba(79,195,247,0.03); }
+@media (max-width: 700px) {
+  .admin-table.karten, .admin-table.karten tbody { display: block; }
+  .admin-table.karten thead { display: none; }
+  .admin-table.karten tr { display: block; border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 12px; margin-bottom: 10px; background: rgba(20,32,50,0.45); }
+  .admin-table.karten td { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 5px 0; border: none; text-align: right; overflow-wrap: anywhere; }
+  .admin-table.karten td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: .82rem; text-align: left; flex: 0 0 auto; }
+  .admin-table.karten td.kopf { display: block; text-align: left; font-size: 1.05rem; }
+  .admin-table.karten td.feld { display: block; text-align: left; }
+  .admin-table.karten td.feld::before { display: block; margin-bottom: 4px; }
+  .admin-table.karten td.knoepfe { justify-content: flex-start; padding-top: 8px; }
+  #ki-anbieter > div, #ki-aufgaben > div, #ki-kette > div { grid-template-columns: minmax(0, 1fr) !important; }
+  #ki-anbieter > div > *, #ki-aufgaben > div > * { grid-column: 1 !important; min-width: 0; }
+  .bot-mem-row > div { flex-wrap: wrap; padding-left: 0 !important; }
+  .bot-mem-row .bm-notes { flex: 1 1 100% !important; order: 3; }
+  .bot-mem-row .bm-name { flex: 1 1 0 !important; min-width: 0; }
+}
+@media (max-width: 1000px) {
+  #ki-kette-ed > div { grid-template-columns: 28px minmax(0,1fr) minmax(0,1.4fr) !important; }
+  #ki-kette-ed > div > label, #ki-kette-ed > div > span:last-of-type { grid-column: 2 / -1; }
+}
 
 .badge {
   font-family: 'Share Tech Mono', monospace;
@@ -1045,6 +1130,50 @@ body { transition: margin .25s ease; }
 @media (max-width: 480px) {
   .form-grid { grid-template-columns: 1fr; }
 }
+/* ── Admin-Panel: Lesbarkeit und Fingerbedienung (2026-12-23) ── */
+.admin-panel .form-field label, .admin-panel .adm-fields .form-field label { font-size: .82rem; letter-spacing: 0; text-transform: none; }
+.admin-panel .adm-fields .form-field label small, .admin-panel .form-field label small { font-size: .78rem; opacity: 1; }
+.admin-panel .adm-hint, .admin-panel .adm-card-sub { font-size: .84rem; }
+.admin-panel .admin-section-title { font-size: .84rem; letter-spacing: .08em; }
+.admin-panel .adm-card-title { font-size: .86rem; letter-spacing: .06em; }
+.admin-panel .admin-table { font-size: .95rem; }
+.admin-panel .admin-table th { font-size: .78rem; letter-spacing: .04em; }
+.admin-panel .admin-table small { font-size: .84rem !important; }
+.admin-panel .admin-tab { font-family: 'Rajdhani', sans-serif; font-size: .95rem; font-weight: 600; letter-spacing: .02em; text-transform: none; }
+.admin-panel .btn-save { font-size: .76rem !important; letter-spacing: .05em; }
+.admin-panel .admin-msg { font-size: .84rem; }
+.admin-panel .badge, .admin-panel .adm-pill, .admin-panel .status-card-label { font-size: .76rem; letter-spacing: .03em; }
+.admin-panel .ov-change, .admin-panel .ov-note { font-size: .82rem; }
+.admin-panel .btn-icon { min-width: 34px; min-height: 32px; font-size: .95rem; }
+.admin-panel .admin-close { width: 34px; height: 34px; }
+.admin-panel .dbg-trace-head, .admin-panel .dbg-step-detail { font-size: .8rem; }
+.admin-panel .dbg-step { font-size: .92rem; }
+.admin-panel .sid-unter, .admin-panel .sid-hinweis { font-size: .8rem; }
+/* Eingaben ohne eigene Klasse (Antwort-Kette, Aufgaben, Filter) ebenfalls dunkel */
+.admin-panel :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea) {
+  background: var(--inset); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px;
+  font-family: 'Share Tech Mono', monospace; max-width: 100%; box-sizing: border-box;
+}
+.admin-panel small { font-size: max(.8em, .8rem); }
+.admin-panel .br-chip, .admin-panel .br-abw, .admin-panel .br-std, .admin-panel .sid-tag { font-size: .78rem; }
+#ki-kette-ed > div > *, #ki-kette-ed input, #ki-kette-ed select { min-width: 0; }
+#bot-sub-stimme .form-grid > .form-field > label { margin-bottom: 0; }
+.admin-panel .konten-tab .adm-inline input[type=text], .admin-panel .konten-tab .adm-inline.kurz input { width: 84px; }
+.admin-panel .konten-tab #pl-text { width: auto; }
+@media (any-pointer: coarse) {
+  .admin-panel button, .admin-panel a.btn-save, .admin-panel summary { min-height: 44px; }
+  .admin-panel button { min-width: 44px; }
+  .admin-panel a.btn-save, .admin-panel summary { display: inline-flex; align-items: center; }
+  .admin-panel .btn-icon, .admin-panel .admin-close { min-width: 44px; min-height: 44px; font-size: 1.05rem; }
+  .admin-panel .admin-tab { padding-top: 0; padding-bottom: 0; }
+  /* 16 px: darunter zoomt iOS beim Antippen in die Seite hinein */
+  .admin-panel input:not([type=checkbox]):not([type=radio]):not([type=range]), .admin-panel select, .admin-panel textarea { font-size: 16px !important; }
+  .admin-panel input:not([type=checkbox]):not([type=radio]):not([type=range]), .admin-panel select { min-height: 44px !important; box-sizing: border-box; }
+  .admin-panel .adm-sw { padding: 11px 0; }
+  .admin-panel .adm-chip { min-height: 44px; box-sizing: border-box; }
+  .admin-panel input[type=checkbox]:not(.adm-sw input), .admin-panel input[type=radio] { width: 22px; height: 22px; flex: 0 0 auto; }
+  .admin-panel .adm-inline.kurz input { width: 92px; }
+}
 /* Übersicht Stimmproben (Sprecher-Erkennung) */
 .sid-block { background: var(--inset); border: 1px solid var(--border); border-radius: 8px;
              padding: 8px 12px; margin-bottom: 10px; }
@@ -1349,23 +1478,31 @@ body { transition: margin .25s ease; }
       <div class="admin-tabs" id="admin-tabs"></div>
     </div>
 
+    <div class="admin-body" id="admin-body">
+
     <!-- ── Übersicht tab ── -->
     <div id="admin-tab-overview" class="admin-tab-content active">
       <div class="admin-section-title" style="display:flex;justify-content:space-between;align-items:center">
-        <span>Aktuelle Einstellungen</span>
-        <button class="btn-save" style="padding:4px 12px" onclick="loadOverview()">↻ Aktualisieren</button>
+        <span>Was läuft gerade?</span>
+        <button class="btn-save" style="padding:4px 12px" onclick="loadOverview()">Aktualisieren</button>
       </div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:14px;line-height:1.5">
-        Alles Wichtige auf einen Blick. Zum Ändern jeweils auf <b>„Ändern →"</b> tippen —
-        das öffnet den passenden Reiter.
+      <div class="adm-card">
+        <div class="adm-card-title">📻 Räume</div>
+        <div id="ov-raeume">Lädt …</div>
+        <div class="admin-msg" id="msg-ov"></div>
       </div>
+      <div class="adm-card" id="ov-dienste-karte" style="display:none">
+        <div class="adm-card-title">🛠 Dienste &amp; Geräte</div>
+        <div id="ov-dienste">Prüfe …</div>
+      </div>
+      <div class="admin-section-title" style="margin-top:22px">Eingestellt ist</div>
       <div id="overview-body">Lädt …</div>
     </div>
 
     <!-- ── Users tab ── -->
-    <div id="admin-tab-users" class="admin-tab-content active">
+    <div id="admin-tab-users" class="admin-tab-content">
       <div class="admin-section-title">Benutzer</div>
-      <table class="admin-table">
+      <table class="admin-table karten">
         <thead>
           <tr>
             <th>Benutzername / Callsign</th><th>Standard-Raum</th><th>Rolle</th><th></th>
@@ -1374,7 +1511,7 @@ body { transition: margin .25s ease; }
         <tbody id="users-tbody"></tbody>
       </table>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">👤 Neuer Benutzer</div>
         <div class="adm-fields">
         <div class="form-field">
@@ -1409,16 +1546,16 @@ body { transition: margin .25s ease; }
 
     <!-- ── Rooms tab ── -->
     <div id="admin-tab-rooms" class="admin-tab-content">
-      <div class="admin-section-title">TX-Räume</div>
-      <table class="admin-table">
+      <div class="admin-section-title">Räume</div>
+      <table class="admin-table karten">
         <thead>
           <tr>
-            <th>Mount</th><th>Raumname</th>
-            <th>Callsign</th><th>FRN-Server</th><th>Empfang</th><th></th>
+            <th>Raum</th><th>Callsign</th><th>FRN-Server</th><th>Empfang</th><th></th>
           </tr>
         </thead>
         <tbody id="rooms-tbody"></tbody>
       </table>
+      <div class="admin-msg" id="msg-rooms"></div>
 
       <div class="adm-card" id="room-edit-card" style="display:none">
         <div class="adm-card-title">✎ Raum <code id="re-mount"></code> ändern</div>
@@ -1454,10 +1591,11 @@ body { transition: margin .25s ease; }
         <div style="margin-top:12px">
           <button class="btn-save" onclick="saveRoomEdit()">SPEICHERN</button>
           <button class="btn-save" onclick="document.getElementById('room-edit-card').style.display='none'">ABBRECHEN</button>
+          <button class="btn-save" style="float:right;border-color:var(--red);color:#ff9a97" onclick="deleteRoom(_roomEdit.mount)">RAUM LÖSCHEN …</button>
         </div>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">➕ Neuer Raum</div>
         <div class="adm-fields">
         <div class="form-field">
@@ -1516,7 +1654,7 @@ body { transition: margin .25s ease; }
           <div class="form-field"><label>Stream-Callsign</label><input type="text" id="nr-s-callsign" autocomplete="off"></div>
         </div>
         <div style="margin-top:12px"><button class="btn-save" onclick="addRoom()">RAUM ANLEGEN</button></div>
-        <div class="admin-msg" id="msg-rooms"></div>
+        <div class="admin-msg" id="msg-rooms-neu"></div>
       </div>
     </div>
 
@@ -1526,7 +1664,7 @@ body { transition: margin .25s ease; }
       <div class="status-grid" id="status-grid"></div>
       <br>
       <div class="admin-section-title">Räume</div>
-      <table class="admin-table" id="status-rooms-table">
+      <table class="admin-table karten" id="status-rooms-table">
         <thead><tr><th>Mount</th><th>Raum</th><th>FRN</th><th>TX</th></tr></thead>
         <tbody id="status-rooms-tbody"></tbody>
       </table>
@@ -1554,7 +1692,7 @@ body { transition: margin .25s ease; }
 
       <div class="admin-section-title">Einstellungen</div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">⏱ Ablauf</div>
         <label class="adm-sw"><input type="checkbox" id="spiel-enabled">
           <span class="adm-sw-text">Automatisch unterhalten<small>Robert und Susi fangen von selbst Gespräche an.</small></span></label>
@@ -1568,7 +1706,7 @@ body { transition: margin .25s ease; }
           <input type="text" id="spiel-von" placeholder="08:00"> und <input type="text" id="spiel-bis" placeholder="21:00"> Uhr</div>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">💬 Gespräch</div>
         <div class="adm-inline kurz"><b>Wechsel pro Gespräch</b>
           <input type="number" id="spiel-wechsel-min" min="2" max="20"> bis <input type="number" id="spiel-wechsel-max" min="2" max="20"></div>
@@ -1580,7 +1718,7 @@ body { transition: margin .25s ease; }
           <span class="adm-sw-text">Endlos<small>Nach jedem Gespräch gleich ein neues Thema, bis STOPP oder der Schalter ausgeht.</small></span></label>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">📰 Themen</div>
         <label class="adm-sw"><input type="checkbox" id="spiel-nachrichten">
           <span class="adm-sw-text">Schlagzeilen (Tagesschau) als Thema</span></label>
@@ -1593,7 +1731,7 @@ body { transition: margin .25s ease; }
           <textarea id="spiel-themen" rows="5"></textarea></div>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">📻 Per Funk in echten Räumen</div>
         <div class="adm-card-sub">Dort startbar mit „Robert, Susi, unterhaltet euch mal über …“, kurz und ohne Endlos. Erlaubte Räume:</div>
         <div class="adm-chips" id="spiel-funk-raeume"></div>
@@ -1601,7 +1739,7 @@ body { transition: margin .25s ease; }
           <input type="number" id="spiel-funk-wechsel" min="2" max="10"></div>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">🧠 Sprachmodell</div>
         <div class="adm-fields wide">
           <div class="form-field"><label>Anbieter</label>
@@ -1621,8 +1759,10 @@ body { transition: margin .25s ease; }
         </div>
         <div class="adm-hint" id="spiel-ki-info"></div>
       </div>
-      <button class="btn-save" onclick="spielSpeichern()">SPEICHERN</button>
-      <div class="admin-msg" id="msg-spiel"></div>
+      <div class="adm-savebar mitte">
+        <button class="btn-save" onclick="spielSpeichern()">SPEICHERN</button><span class="adm-offen">● noch nicht gespeichert</span>
+        <div class="admin-msg" id="msg-spiel"></div>
+      </div>
 
       <div class="admin-section-title" style="margin-top:22px">Trockentest (nur Text, sendet nichts)</div>
       <div class="form-grid">
@@ -1662,7 +1802,7 @@ body { transition: margin .25s ease; }
 
       <div class="admin-section-title">Zuordnung</div>
       <div class="konten-wrap">
-      <table class="admin-table">
+      <table class="admin-table karten">
         <thead><tr><th>Raum</th><th>Stream (Mithören/Archiv)</th><th>TX (Robert, Susi, Web-Sender)</th></tr></thead>
         <tbody id="konten-zuordnung"></tbody>
       </table>
@@ -1677,28 +1817,30 @@ body { transition: margin .25s ease; }
           <div id="konten-repeater" style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.85rem"></div>
         </div>
       </div>
-      <button class="btn-save" onclick="kontenZuordnungSpeichern()">ZUORDNUNG SPEICHERN</button>
+      <button class="btn-save" onclick="kontenZuordnungSpeichern()">ZUORDNUNG SPEICHERN</button> <span class="adm-offen">● noch nicht gespeichert</span>
       <div class="admin-msg" id="msg-konten-z"></div>
 
       <div class="admin-section-title" style="margin-top:22px">Konten (FRNPasswd.xml)</div>
-      <div style="font-size:.78rem;color:var(--muted);margin-bottom:8px">
+      <div style="font-size:.82rem;color:var(--muted);margin-bottom:8px">
         Name und E-Mail müssen zum beim SystemManager registrierten Konto passen.
         Passwörter werden nie angezeigt – Feld leer lassen = unverändert.
       </div>
       <div class="konten-wrap">
-      <table class="admin-table">
+      <table class="admin-table karten">
         <thead><tr><th>Name (Rufname, Name)</th><th>E-Mail</th><th>Passwort</th><th>Gesperrt</th><th>Verwendet</th><th></th></tr></thead>
         <tbody id="konten-liste"></tbody>
       </table>
       </div>
-      <div class="admin-section-title">Neues Konto</div>
-      <div class="form-grid">
+      <div class="admin-msg" id="msg-konten"></div>
+      <div class="adm-card zu" data-klapp>
+        <div class="adm-card-title">➕ Neues Konto</div>
+      <div class="form-grid" style="margin-top:12px">
         <div class="form-field"><label>Name *</label><input type="text" id="nk-name" placeholder="Webradio, Quasel-Ecke"></div>
         <div class="form-field"><label>E-Mail *</label><input type="text" id="nk-email" placeholder="stream@example.org"></div>
         <div class="form-field"><label>Passwort *</label><input type="password" id="nk-password" autocomplete="new-password"></div>
       </div>
       <button class="btn-save" onclick="kontoNeu()">KONTO ANLEGEN</button>
-      <div class="admin-msg" id="msg-konten"></div>
+      </div>
     </div>
 
     <div id="admin-tab-server" class="admin-tab-content">
@@ -1730,11 +1872,11 @@ body { transition: margin .25s ease; }
         <div id="srv-msg" style="margin-top:10px;font-size:.8rem;color:var(--accent)"></div>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">📝 FRN-Konto registrieren</div>
         <div class="adm-card-sub">Noch kein FRN-Konto? Hier ein neues beim System-Manager beantragen.
           Das Passwort kommt per E-Mail.</div>
-        <div style="font-size:.75rem;background:rgba(255,180,0,.08);border:1px solid rgba(255,180,0,.3);
+        <div style="font-size:.82rem;background:rgba(255,180,0,.08);border:1px solid rgba(255,180,0,.3);
                     border-radius:6px;padding:7px 10px;color:#f0b429;line-height:1.5">
           ⚠ Bitte eine bekannte E-Mail-Adresse verwenden (z.&thinsp;B. Gmail). Selbst gehostete oder kleine
           Domains erhalten die Bestätigungs-E-Mail vom FRN-Sysman oft nicht, da dieser nur IPv4 unterstützt.
@@ -1793,7 +1935,9 @@ body { transition: margin .25s ease; }
             <input type="text" id="ar-ollama-model" list="ar-model-list" placeholder="llama3.2:3B">
             <datalist id="ar-model-list"></datalist></div>
         </div>
-        <div style="margin-top:12px"><button class="btn-save" onclick="saveAutoReplyAdmin()">SPEICHERN</button></div>
+      </div>
+      <div class="adm-savebar mitte">
+        <button class="btn-save" onclick="saveAutoReplyAdmin()">SPEICHERN</button><span class="adm-offen">● noch nicht gespeichert</span>
         <div class="admin-msg" id="msg-autoreply"></div>
       </div>
 
@@ -1814,23 +1958,13 @@ body { transition: margin .25s ease; }
     <!-- ── KI-Funker tab ── -->
     <!-- ── KI-Funker tab ── -->
     <div id="admin-tab-bot" class="admin-tab-content">
-      <div class="admin-section-title">KI-Funker</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:12px;line-height:1.5">
+      <div class="admin-section-title" id="bot-titel">KI-Funker</div>
+      <div id="bot-einleitung" style="font-size:.82rem;color:var(--text-muted);margin-bottom:12px;line-height:1.5">
         Ein eigenständiger Funk-Roboter mit eigener Stimme und Persona. Er hört alle
         Räume mit, merkt sich die letzten Durchgänge und antwortet <b>selbstständig</b>,
         wenn sein Name fällt, jemand allgemein ruft („ist da jemand QRV?", „CQ") oder
         er mitten in einem Gespräch steckt. Ob er wirklich gemeint ist, entscheidet
         das KI-Modell — auf Nachfrage gibt er ehrlich zu, ein Roboter zu sein.
-      </div>
-      <div class="bot-subtabs">
-        <button class="bot-subtab active" data-bsub="verhalten" onclick="showBotSubTab('verhalten')">VERHALTEN</button>
-        <button class="bot-subtab" data-bsub="sprache" onclick="showBotSubTab('sprache')">PERSONA</button>
-        <button class="bot-subtab" data-bsub="quellen" onclick="showBotSubTab('quellen')">QUELLEN</button>
-        <button class="bot-subtab" data-bsub="stimme" onclick="showBotSubTab('stimme')">SPRACHAUSGABE</button>
-        <button class="bot-subtab" data-bsub="modell" onclick="showBotSubTab('modell')">MODELL</button>
-        <button class="bot-subtab" data-bsub="memory" onclick="showBotSubTab('memory')">GEDÄCHTNIS</button>
-        <button class="bot-subtab" data-bsub="test" onclick="showBotSubTab('test')">TROCKENTEST</button>
-        <button class="bot-subtab" data-bsub="raeume" onclick="showBotSubTab('raeume'); loadBotRaeume()">JE RAUM</button>
       </div>
       <div id="bot-sub-verhalten" class="bot-subtab-content active">
 
@@ -1891,8 +2025,8 @@ body { transition: margin .25s ease; }
           </div>
         </div>
 
-        <div class="adm-card">
-          <div class="adm-card-title">Antwort-Rhythmus</div>
+        <div class="adm-card zu" data-klapp>
+        <div class="adm-card-title">Antwort-Rhythmus</div>
           <div class="adm-card-sub">Wie oft und wie schnell er antwortet.</div>
           <div class="adm-fields">
             <div class="form-field">
@@ -1918,7 +2052,7 @@ body { transition: margin .25s ease; }
           </div>
         </div>
 
-        <div class="adm-card">
+        <div class="adm-card zu" data-klapp data-schalter>
           <div class="adm-card-title">Begrüßung</div>
           <div class="adm-card-sub"></div>
           <label class="adm-sw">
@@ -1935,8 +2069,8 @@ body { transition: margin .25s ease; }
           </div>
         </div>
 
-        <div class="adm-card">
-          <div class="adm-card-title">Verlauf &amp; Verständlichkeit</div>
+        <div class="adm-card zu" data-klapp>
+        <div class="adm-card-title">Verlauf &amp; Verständlichkeit</div>
           <div class="adm-card-sub">Was Robert vom Funkverkehr sieht.</div>
           <div class="adm-fields">
             <div class="form-field">
@@ -1961,7 +2095,7 @@ body { transition: margin .25s ease; }
           </label>
         </div>
 
-        <div class="adm-card">
+        <div class="adm-card zu" data-klapp data-schalter>
           <div class="adm-card-title">Sprachsteuerung per Funk</div>
           <div class="adm-card-sub">„Robert, Sendepause" macht ihn stumm, „Robert, aufwachen" weckt ihn wieder.
             Greift auch bei ausgeschaltetem KI-Funker, sonst gäbe es kein Wecken.</div>
@@ -1995,7 +2129,7 @@ body { transition: margin .25s ease; }
       </div>
 
       <div id="bot-sub-quellen" class="bot-subtab-content">
-        <div class="adm-card">
+        <div class="adm-card zu" data-klapp data-schalter>
           <div class="adm-card-title">📰 Tagesprogramm</div>
           <div class="adm-card-sub">Einmal täglich frisch aus echten Quellen gebaut. Robert darf daraus von sich aus
             ein Thema einbringen, etwa auf „Was gibt's Neues?" — damit er nicht immer dasselbe erzählt.</div>
@@ -2027,7 +2161,7 @@ body { transition: margin .25s ease; }
           <div id="tp-inhalt" style="margin-top:10px;font-size:.8rem;line-height:1.5"></div>
         </div>
 
-        <div class="adm-card">
+        <div class="adm-card zu" data-klapp data-schalter>
           <div class="adm-card-title">🗓️ Tagesrückblick</div>
           <div class="adm-card-sub">Nachts fasst Robert den Funkverkehr des Vortags aus dem Archiv zusammen.
             Fragt jemand „Was war gestern los?", „am Montag" oder „am 28.", bekommt er den passenden Tag in den Prompt.</div>
@@ -2056,7 +2190,7 @@ body { transition: margin .25s ease; }
           <div id="rb-liste" style="margin-top:10px;font-size:.8rem;line-height:1.5"></div>
         </div>
 
-        <div class="adm-card">
+        <div class="adm-card zu" data-klapp data-schalter>
           <div class="adm-card-title">📨 Nachrichten ausrichten</div>
           <div class="adm-card-sub">„Robert, richte dem Hans aus, er soll mich mal anrufen." Robert merkt sich das und sagt es Hans,
             sobald der auf Kanal ist. Im Gespräch sagt er einfach zu; etwa 90 Sekunden danach liest der Nachgang
@@ -2095,7 +2229,7 @@ body { transition: margin .25s ease; }
           <div id="na-liste" style="margin-top:10px;font-size:.8rem;line-height:1.5"></div>
         </div>
 
-        <div class="adm-card">
+        <div class="adm-card zu" data-klapp data-schalter>
           <div class="adm-card-title">🔎 Websuche</div>
           <div class="adm-card-sub">„Robert, such mal nach …" fragt die selbst gehostete SearXNG-Instanz ab, die Treffer
             landen als Zusatz im Prompt. Kostenlos, kein Cloud-Suchdienst.</div>
@@ -2145,14 +2279,14 @@ body { transition: margin .25s ease; }
             background:var(--panel);color:var(--text);border:1px solid var(--border);
             border-radius:6px;padding:8px 10px;font-family:'Share Tech Mono',monospace;font-size:.8em;line-height:1.5" autocomplete="off"
             oninput="promptGroessePlanen()"></textarea>
-          <div style="font-size:.72rem;color:var(--muted);margin-top:4px;line-height:1.4">
+          <div style="font-size:.82rem;color:var(--muted);margin-top:4px;line-height:1.4">
             ⚠ Die Zeile mit dem Wort <b>SKIP</b> nicht entfernen — sonst funkt Robert in jeden Durchgang, statt nur wenn er gemeint ist.
           </div>
         </div>
       </details>
-      <div style="font-size:.74rem;margin-top:8px"><a href="#" onclick="showAdminTab('prompt');return false"
+      <div style="font-size:.82rem;margin-top:8px"><a href="#" onclick="showAdminTab('prompt');return false"
            style="color:var(--accent)">→ Kompletten Prompt ansehen</a> <span style="color:var(--muted)">(mit allen automatisch angehängten Regeln und dem Verlauf)</span></div>
-      <div id="bot-prompt-groesse" style="font-size:.74rem;color:var(--muted);margin-top:8px;line-height:1.5"
+      <div id="bot-prompt-groesse" style="font-size:.82rem;color:var(--muted);margin-top:8px;line-height:1.5"
            title="Geschätzt aus der Zeichenzahl (geeicht an einer echten Anfrage: 3,47 Zeichen je Token). Bezug: vor dem Kürzen am 23.09. rund 4300 Tokens, direkt danach rund 3050."></div>
       </div>
       <div id="bot-sub-stimme" class="bot-subtab-content">
@@ -2164,39 +2298,39 @@ body { transition: margin .25s ease; }
               <option value="xtts">XTTS (GPU-Box, geklont)</option>
               <option value="google">Google (kostenlos, am schnellsten, Standardstimme)</option>
             </select>
-            <div style="font-size:.68rem;color:var(--accent);margin-top:6px">Änderungen gelten sofort</div>
+            <div style="font-size:.82rem;color:var(--accent);margin-top:6px">Änderungen gelten sofort</div>
           </div>
 
           <div class="form-field" style="flex:1 1 300px">
             <label>GPU-Box <span style="color:var(--muted)">— Normalbetrieb</span></label>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:2px">Piper
+            <label style="font-size:.82rem;color:var(--muted);margin-top:2px">Piper
               <input type="text" id="tts-piper-url" placeholder="http://GPU-BOX:9003/tts"
                      style="width:100%" onchange="saveTts()" autocomplete="off"></label>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:4px">Piper-Stimme
+            <label style="font-size:.82rem;color:var(--muted);margin-top:4px">Piper-Stimme
               <select id="tts-remote-voice" style="width:100%" onchange="saveTts()" autocomplete="off"></select></label>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:4px">XTTS (geklonte Stimmen)
+            <label style="font-size:.82rem;color:var(--muted);margin-top:4px">XTTS (geklonte Stimmen)
               <input type="text" id="tts-xtts-url" placeholder="http://GPU-BOX:9002/tts"
                      style="width:100%" onchange="saveTts()" autocomplete="off"></label>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:4px">XTTS-Sprecher für Robert
+            <label style="font-size:.82rem;color:var(--muted);margin-top:4px">XTTS-Sprecher für Robert
               <select id="tts-xtts-speaker" style="width:100%" onchange="saveTts()" autocomplete="off"></select></label>
-            <label style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:.72rem;cursor:pointer"
+            <label style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:.82rem;cursor:pointer"
                    title="Der erste Ton kommt nach ~0,6 s statt erst nach der ganzen Synthese (3-5 s). Schlägt es fehl, wird wie bisher am Stück erzeugt.">
               <input type="checkbox" id="tts-xtts-stream" onchange="saveTts()" style="accent-color:#f0b429" autocomplete="off">
               XTTS stückweise senden (schneller Sendebeginn)
             </label>
-            <div style="font-size:.68rem;color:var(--accent);margin-top:6px">Änderungen gelten sofort</div>
+            <div style="font-size:.82rem;color:var(--accent);margin-top:6px">Änderungen gelten sofort</div>
           </div>
 
           <div class="form-field" style="flex:1 1 300px">
             <label>Neue XTTS-Stimme <span style="color:var(--muted)">— aus einer Stimmprobe</span></label>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:2px">Name (a–z, 0–9, _ und -)
+            <label style="font-size:.82rem;color:var(--muted);margin-top:2px">Name (a–z, 0–9, _ und -)
               <input type="text" id="stimme-name" placeholder="z. B. susi2" maxlength="40"
                      style="width:100%" autocomplete="off"></label>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:4px">Datei (WAV, MP3, M4A, OGG …)
+            <label style="font-size:.82rem;color:var(--muted);margin-top:4px">Datei (WAV, MP3, M4A, OGG …)
               <input type="file" id="stimme-datei" accept="audio/*,.m4a,.mp4,.opus,.ogg,.wav,.mp3,.aac,.flac"
                      style="width:100%"></label>
             <button class="btn-save" id="stimme-hochladen-btn" style="margin-top:6px;font-size:.72em" onclick="stimmeHochladen()">Hochladen</button>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:8px">Hörprobe
+            <label style="font-size:.82rem;color:var(--muted);margin-top:8px">Hörprobe
               <input type="text" id="stimme-probe-text" style="width:100%" autocomplete="off"
                      value="Hallo zusammen, hier spricht die neue Stimme auf Kanal 74. Wie kommt das bei euch an?"></label>
             <span style="display:flex;gap:5px;margin-top:4px">
@@ -2204,8 +2338,8 @@ body { transition: margin .25s ease; }
               <button class="btn-save" id="stimme-probe-btn" style="font-size:.72em" onclick="stimmeProbe()">▶ Anhören</button>
             </span>
             <datalist id="xtts-speaker-list"></datalist>
-            <div id="stimme-status" style="font-size:.72rem;margin-top:6px;min-height:1em"></div>
-            <div style="font-size:.7rem;color:var(--muted);margin-top:4px;line-height:1.35">
+            <div id="stimme-status" style="font-size:.82rem;margin-top:6px;min-height:1em"></div>
+            <div style="font-size:.82rem;color:var(--muted);margin-top:4px;line-height:1.35">
               Gut sind <b>10–30 Sekunden</b>, nur eine Person, ohne Musik und mit wenig Hall —
               Funk-Mitschnitte klingen auch geklont nach Funk. Mehr als 60 s werden abgeschnitten.
               Danach steht die Stimme oben und bei Susi zur Auswahl.
@@ -2214,7 +2348,7 @@ body { transition: margin .25s ease; }
 
           <div class="form-field" style="flex:1 1 300px">
             <label>Rückfallebene <span style="color:var(--muted)">— wenn die GPU-Box nicht antwortet</span></label>
-            <label style="display:flex;align-items:center;gap:8px;margin:2px 0 4px;cursor:pointer;font-size:.78rem">
+            <label style="display:flex;align-items:center;gap:8px;margin:2px 0 4px;cursor:pointer;font-size:.82rem">
               <input type="checkbox" id="tts-fallback-local" onchange="saveTts()" style="accent-color:#f0b429" autocomplete="off">
               Lokal ausweichen statt schweigen
             </label>
@@ -2222,16 +2356,16 @@ body { transition: margin .25s ease; }
               <input type="text"   id="tts-local-host"  placeholder="127.0.0.1" style="flex:2" onchange="saveTts()" title="Host des lokalen Piper (Wyoming)" autocomplete="off">
               <input type="number" id="tts-local-port"  placeholder="10200" min="1" max="65535" style="flex:1" onchange="saveTts()" title="Port des lokalen Piper (Wyoming)" autocomplete="off">
             </span>
-            <label style="font-size:.7rem;color:var(--muted);margin-top:4px">Piper-Stimme (nur im Notfall)
+            <label style="font-size:.82rem;color:var(--muted);margin-top:4px">Piper-Stimme (nur im Notfall)
               <select id="tts-local-voice" style="width:100%" onchange="saveTts()" autocomplete="off"></select></label>
-            <div style="font-size:.68rem;color:var(--accent);margin-top:6px">Änderungen gelten sofort</div>
+            <div style="font-size:.82rem;color:var(--accent);margin-top:6px">Änderungen gelten sofort</div>
           </div>
 
           <div class="form-field" style="flex:1 1 260px">
             <label>Feste Stimmung <span style="color:var(--muted)">— nur bei Piper</span></label>
             <input type="text" id="bot-speaker" list="bot-speaker-list" placeholder="damien_black" autocomplete="off">
             <datalist id="bot-speaker-list"></datalist>
-            <div style="font-size:.7rem;color:var(--muted);margin-top:4px;line-height:1.35">
+            <div style="font-size:.82rem;color:var(--muted);margin-top:4px;line-height:1.35">
               <b>Spricht Robert über XTTS, gilt dieses Feld nicht</b> — dann nimmt er den
               „XTTS-Sprecher für Robert" im Kasten GPU-Box, und Stimmungen gibt es nicht.
               Bei Piper ist es die <b>Stimmung innerhalb der gewählten Stimme</b> — beim Modell
@@ -2240,14 +2374,14 @@ body { transition: margin .25s ease; }
               Hineinklicken, sobald oben eine Stimme mit Stimmungen gewählt ist.
               Leer lassen heißt: Standard-Stimmung der Box.
             </div>
-            <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;cursor:pointer;font-size:.78rem">
+            <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;cursor:pointer;font-size:.82rem">
               <input type="checkbox" id="bot-emotion-auto" style="accent-color:#f0b429" autocomplete="off">
               Stimmung vom Modell wählen lassen
             </label>
-            <label style="font-size:.7rem;color:var(--muted)">Erlaubte Stimmungen
+            <label style="font-size:.82rem;color:var(--muted)">Erlaubte Stimmungen
               <input type="text" id="bot-emotion-list" placeholder="neutral, amused, surprised, sleepy"
                      style="width:100%" autocomplete="off"></label>
-            <div style="font-size:.7rem;color:var(--muted);margin-top:4px;line-height:1.35">
+            <div style="font-size:.82rem;color:var(--muted);margin-top:4px;line-height:1.35">
               Robert stellt seiner Antwort dann selbst <code>[stimmung]</code> voran; der Server
               schneidet das ab und spricht den Rest damit. Kein zweiter Modellaufruf, also nicht
               langsamer. Braucht oben eine Stimme mit Stimmungen. Das Feld „Feste Stimmung" gilt
@@ -2255,14 +2389,14 @@ body { transition: margin .25s ease; }
               <b>Wirkt nur, solange Piper spricht</b> — bei XTTS wird die Regel automatisch
               weggelassen und kostet keine Tokens.
             </div>
-            <div style="font-size:.68rem;color:var(--amber, #f0b429);margin-top:6px">Erst mit SPEICHERN übernommen</div>
+            <div style="font-size:.82rem;color:var(--amber, #f0b429);margin-top:6px">Erst mit SPEICHERN übernommen</div>
           </div>
         </div>
       </div>
 
       <div id="bot-sub-modell" class="bot-subtab-content">
         <div class="adm-hint" style="margin:0 0 8px">Welches Modell zuerst antwortet und wer einspringt, stellst du im Reiter
-          <b>KI-Dienste → Antwort-Kette</b> ein. Hier stehen nur die Einstellungen je Anbieter.</div>
+          <a href="#" onclick="showAdminTab('ki');return false" style="color:var(--accent)">Antwort-Kette &amp; Dienste</a> ein. Hier stehen nur die Einstellungen je Anbieter.</div>
         <div class="form-field" style="flex:2;display:none">
           <label>KI-Anbieter</label>
           <select id="bot-provider" onchange="updateBotProvider()" autocomplete="off">
@@ -2318,7 +2452,7 @@ body { transition: margin .25s ease; }
             <input type="number" id="bot-temperatur" min="0" max="2" step="0.05" placeholder="0.4" autocomplete="off">
           </div>
         </div>
-        <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
+        <div class="form-field" style="margin-top:2px;font-size:.82rem;color:var(--muted);line-height:1.4">
           Kontextfenster muss zu dem passen, mit dem andere Clients (z.B. Open WebUI) dasselbe Modell laden — sonst lädt Ollama bei jedem Wechsel neu (~10-15s).
           <b>0 = gar nicht mitschicken</b>: dann behält Ollama den Kontext, mit dem das Modell gerade geladen ist — sinnvoll beim Testen anderer Modelle mit kleinerem Kontext, sonst lädt Roberts nächste Antwort das Testmodell mit seinem Wert neu.
           Max. Antwort ggf. hochsetzen bei Modellen mit langem internem "Denken" (thinking) vor der eigentlichen Antwort, sonst bricht die Antwort mitten im Denken ab und wird verworfen.
@@ -2334,7 +2468,7 @@ body { transition: margin .25s ease; }
           <div class="form-field">
             <label>Modell im Speicher halten <span style="color:var(--muted)">(keep_alive)</span></label>
             <input type="text" id="bot-ollama-keepalive" placeholder="0" autocomplete="off">
-            <div style="font-size:.7rem;color:var(--muted);line-height:1.4">
+            <div style="font-size:.82rem;color:var(--muted);line-height:1.4">
               <b>0</b> = nach jeder Antwort entladen (geteilte GPU). <b>2h</b>, <b>30m</b> o. Ä. = im Speicher halten, spart das Neuladen.
             </div>
           </div>
@@ -2352,7 +2486,7 @@ body { transition: margin .25s ease; }
             <input type="password" id="bot-cloud-key" autocomplete="new-password" placeholder="Ollama-Schlüssel">
           </div>
         </div>
-        <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
+        <div class="form-field" style="margin-top:2px;font-size:.82rem;color:var(--muted);line-height:1.4">
           Ohne Guthaben geht nur beam, und das nur vorübergehend kostenlos (Server in den USA).
           Endet das Angebot, wird Ollama Cloud für eine Stunde übersprungen und es bleibt beim Schweigen.
         </div>
@@ -2377,7 +2511,7 @@ body { transition: margin .25s ease; }
             <input type="password" id="bot-anthropic-key" autocomplete="new-password" placeholder="Claude-Schlüssel">
           </div>
         </div>
-        <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
+        <div class="form-field" style="margin-top:2px;font-size:.82rem;color:var(--muted);line-height:1.4">
           <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="bot-anthropic-cache"> Prompt-Cache (schnellerer erster Token, billigere Eingabe)</label><br>
           <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="bot-anthropic-stream"> Vorstart: sofort sprechen, sobald der erste Satz fertig ist (spart ca. 0,5 s; bei Problemen ausschalten)</label><br>
         </div>
@@ -2404,7 +2538,7 @@ body { transition: margin .25s ease; }
             <input type="password" id="bot-mistral-key" autocomplete="new-password" placeholder="Mistral-Schlüssel">
           </div>
         </div>
-        <div class="form-field" style="margin-top:2px;font-size:.72rem;color:var(--muted);line-height:1.4">
+        <div class="form-field" style="margin-top:2px;font-size:.82rem;color:var(--muted);line-height:1.4">
           Im Gratis-Zugang gehen nur die Ministral-Modelle (mistral-large ist nicht im Tarif), etwa eine Anfrage pro Sekunde.
           Large 4 denkt vor jeder Antwort nach, das lässt sich nicht abschalten. Die Felder gelten auch für den Ausweich.
         </div>
@@ -2442,7 +2576,7 @@ body { transition: margin .25s ease; }
           </div>
           <div id="br-felder" style="margin-top:12px"></div>
           <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <button type="button" class="btn-save" style="padding:6px 14px" onclick="botRaumSpeichern()">Raum speichern</button>
+            <button type="button" class="btn-save" style="padding:6px 14px" onclick="botRaumSpeichern()">Raum speichern</button><span class="adm-offen">● noch nicht gespeichert</span>
             <span id="br-stand" class="adm-hint" style="margin:0"></span>
           </div>
           <div id="br-uebersicht" class="adm-hint" style="margin-top:12px"></div>
@@ -2450,7 +2584,7 @@ body { transition: margin .25s ease; }
         <div class="adm-card" id="br-gruppe-karte" style="display:none">
           <div class="adm-card-title">📒 Notizbuch der Gruppe <span id="br-gruppe-name"></span></div>
           <div class="adm-card-sub">Räume derselben Gruppe teilen Notizbuch und Tagesrückblick. Räume ohne Gruppe
-            nutzen das Notizbuch im Reiter GEDÄCHTNIS. Hier kannst du nur löschen.</div>
+            nutzen das Notizbuch im Reiter „Gedächtnis“. Hier kannst du nur löschen.</div>
           <div id="br-gruppe-nb" style="font-size:.82rem;line-height:1.5"></div>
           <button type="button" class="btn-save" style="padding:6px 14px;margin-top:8px" onclick="botGruppeNbSpeichern()">Notizbuch speichern</button>
         </div>
@@ -2459,7 +2593,7 @@ body { transition: margin .25s ease; }
       <div id="bot-sub-memory" class="bot-subtab-content">
       <hr style="border:none;border-top:1px solid var(--border);margin:16px 0">
       <div class="admin-section-title">Personen-Gedächtnis</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
         Notizen zu einzelnen Leuten. Werden nur ins Gespräch eingespeist, wenn der
         Name gerade im aktuellen Funkverkehr vorkommt (einfacher Textabgleich —
         es gibt hier keine verlässlichen Rufzeichen pro Aufnahme).
@@ -2469,7 +2603,7 @@ body { transition: margin .25s ease; }
 
       <hr style="border:none;border-top:1px solid var(--border);margin:16px 0">
       <div class="admin-section-title">Notizbuch</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
         Bittet jemand Robert, sich etwas zu merken, sagt er im Gespräch einfach zu. Etwa
         90 Sekunden nach dem Gespräch liest der Nachgang den Ausschnitt und trägt die Notiz
         hier ein (im Unterschied zum Personen-Gedächtnis oben, das du manuell pflegst).
@@ -2483,7 +2617,7 @@ body { transition: margin .25s ease; }
       <div id="bot-notebook-list" style="font-size:.82rem;color:var(--text);margin-bottom:6px"></div>
 
       <div class="admin-section-title" style="font-size:.85em;margin-top:18px">Stiller Mitschreiber</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px;line-height:1.5">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:8px;line-height:1.5">
         Hört <b>alle</b> Funksprüche mit, auch Gespräche, die nicht an Robert gehen. Fällt ein
         Stichwort (Geburtstag, Urlaub, krank, Krankenhaus, Operation, Arzt, gestorben, Umzug,
         Hochzeit, neuer Mast/Antenne/Funkgerät), schlägt er eine Notiz vor. Robert benutzt sie
@@ -2499,7 +2633,7 @@ body { transition: margin .25s ease; }
       <div id="bot-sub-test" class="bot-subtab-content">
       <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
       <div class="admin-section-title">Trockentest</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:8px">
         Satz einwerfen → der Bot entscheidet (gemeint / SKIP) und formuliert seine
         Antwort. Es wird <b>nichts gesendet</b>. Testet die gespeicherten Einstellungen.
       </div>
@@ -2538,7 +2672,7 @@ body { transition: margin .25s ease; }
            padding:8px 10px;border:1px solid var(--border);border-radius:6px"></div>
       <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
       <div class="admin-section-title">Zwiegespräch (Trockentest)</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:8px">
         Ein Funker wirft einen Satz ein, danach antworten die KI-Funker abwechselnd,
         bis einer SKIP sagt, die Höchstzahl erreicht ist oder du NOT-HALT drückst.
         Es wird <b>nichts gesendet</b>.
@@ -2566,8 +2700,8 @@ body { transition: margin .25s ease; }
       <div id="zwie-verlauf" style="margin-top:10px;font-size:.85rem;display:none;
            padding:8px 10px;border:1px solid var(--border);border-radius:6px"></div>
       </div>
-      <div class="adm-savebar">
-        <button class="btn-save" onclick="saveBotAdmin()">SPEICHERN</button>
+      <div class="adm-savebar" id="bot-savebar">
+        <button class="btn-save" onclick="saveBotAdmin()">SPEICHERN</button><span class="adm-offen">● noch nicht gespeichert</span>
         <div class="admin-msg" id="msg-bot"></div>
       </div>
     </div>
@@ -2575,7 +2709,7 @@ body { transition: margin .25s ease; }
     <!-- ── Robert-Analyse tab ── -->
     <div id="admin-tab-robert" class="admin-tab-content">
       <div class="admin-section-title">KI-Funker-Gespräche analysieren</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:14px;line-height:1.5">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:14px;line-height:1.5">
         Alle Durchsagen von Robert und Susi aus dem Archiv, mit dem Gesprächsverlauf davor
         (was ihn ausgelöst hat) und danach (wie die Runde reagiert hat). Zu jedem
         Gespräch kannst du das Sprachmodell den Stand von damals erneut beantworten
@@ -2603,7 +2737,7 @@ body { transition: margin .25s ease; }
     <!-- ── Kompletter Prompt tab ── -->
     <div id="admin-tab-prompt" class="admin-tab-content">
       <div class="admin-section-title">Kompletter Prompt</div>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
+      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
         Der komplette Prompt, wie er jetzt ans Sprachmodell ginge: Persona, System-Anweisung,
         alle automatisch angehängten Regeln und der aktuelle Verlauf des Raums. Websuche-Treffer
         fehlen (die entstehen erst beim konkreten Spruch). Sendet nichts.
@@ -2619,7 +2753,7 @@ body { transition: margin .25s ease; }
         </div>
         <div><button class="btn-save" onclick="promptAnsehen()">ANZEIGEN</button></div>
       </div></div>
-      <div id="pp-out" style="font-size:.78rem"></div>
+      <div id="pp-out" style="font-size:.82rem"></div>
     </div>
 
     <!-- ── Crosslink tab ── -->
@@ -2631,7 +2765,7 @@ body { transition: margin .25s ease; }
           Stream-/WebTX-Verbindungen, sonst Kontokollision).</div>
         <label class="adm-sw"><input type="checkbox" id="cl-enabled">
           <span class="adm-sw-text">Crosslink aktiv
-            <span id="cl-active-badge" style="font-size:.72rem;padding:2px 8px;border-radius:4px;margin-left:6px"></span></span></label>
+            <span id="cl-active-badge" style="font-size:.82rem;padding:2px 8px;border-radius:4px;margin-left:6px"></span></span></label>
         <div class="adm-fields wide">
           <div class="form-field"><label>Raum A</label><input type="text" id="cl-room-a" placeholder="Eickelborn-CH74"></div>
           <div class="form-field"><label>Raum B</label><input type="text" id="cl-room-b" placeholder="Eickelborn-Freenet"></div>
@@ -2647,7 +2781,9 @@ body { transition: margin .25s ease; }
           <div class="form-field"><label>FRN-Passwort</label>
             <input type="password" id="cl-password" autocomplete="new-password" placeholder="leer = unverändert"></div>
         </div>
-        <div style="margin-top:12px"><button class="btn-save" onclick="saveCrosslink()">SPEICHERN</button></div>
+      </div>
+      <div class="adm-savebar">
+        <button class="btn-save" onclick="saveCrosslink()">SPEICHERN</button><span class="adm-offen">● noch nicht gespeichert</span>
         <div class="admin-msg" id="msg-crosslink"></div>
       </div>
     </div>
@@ -2665,12 +2801,12 @@ body { transition: margin .25s ease; }
           </div>
         </div>
         <div class="form-field" style="margin-top:12px">
-          <label style="text-transform:none;letter-spacing:0;font-size:.74rem">Einleitungstext (initial_prompt)
+          <label style="text-transform:none;letter-spacing:0;font-size:.82rem">Einleitungstext (initial_prompt)
             <small style="display:block;opacity:.8">Gibt Whisper Thema und Schreibweise vor: Ort, Kanal, Fachwörter.</small></label>
           <textarea id="wh-prompt" rows="3" autocomplete="off"></textarea>
         </div>
         <div class="form-field" style="margin-top:12px">
-          <label style="text-transform:none;letter-spacing:0;font-size:.74rem">Namen &amp; Begriffe (hotwords)
+          <label style="text-transform:none;letter-spacing:0;font-size:.82rem">Namen &amp; Begriffe (hotwords)
             <small style="display:block;opacity:.8">Rufnamen der Runde, Komma-getrennt. Die häufigste Fehlerquelle bei der Erkennung.</small></label>
           <textarea id="wh-hotwords" rows="3" autocomplete="off"></textarea>
         </div>
@@ -2716,7 +2852,7 @@ body { transition: margin .25s ease; }
         </div>
       </div>
 
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">🏷 Seitentitel</div>
         <div class="adm-card-sub">Kopfzeile der Stream-Seite. Gilt ab dem nächsten Laden der Seite.</div>
         <div class="adm-fields wide">
@@ -2732,7 +2868,7 @@ body { transition: margin .25s ease; }
       </div>
 
       <div class="adm-savebar">
-        <button class="btn-save" onclick="saveAudioSettings()">SPEICHERN</button>
+        <button class="btn-save" onclick="saveAudioSettings()">SPEICHERN</button><span class="adm-offen">● noch nicht gespeichert</span>
         <div class="admin-msg" id="msg-audio"></div>
       </div>
     </div>
@@ -2741,7 +2877,7 @@ body { transition: margin .25s ease; }
     <div id="admin-tab-sprecher" class="admin-tab-content">
       <div id="speaker-id-box" class="adm-card">
         <div class="admin-section-title">Sprecher-Erkennung</div>
-        <div style="font-size:.78rem;color:var(--muted);margin-bottom:10px;line-height:1.5">
+        <div style="font-size:.82rem;color:var(--muted);margin-bottom:10px;line-height:1.5">
           Erkennt Sprecher anhand der Stimme (Resemblyzer-Embedding), unabhängig
           vom transkribierten Namen. Braucht mindestens ein eingelerntes Beispiel
           pro Person (Knopf "Als Sprecher einlernen" bei einer Aufnahme oben).
@@ -2755,7 +2891,7 @@ body { transition: margin .25s ease; }
           <label>Schwelle (Ähnlichkeit, 0.5–0.99)</label>
           <input type="number" id="sid-threshold" step="0.01" value="0.80">
         </div>
-        <div style="font-size:.78rem;color:var(--muted);margin-bottom:8px;line-height:1.5">
+        <div style="font-size:.82rem;color:var(--muted);margin-bottom:8px;line-height:1.5">
           Bei kurzen Aufnahmen ist die Stimmerkennung unsicherer (weniger Audio,
           Fehlerkennungsrate bei &lt;2s ~19-24% statt ~6% bei &gt;=6s, gemessen
           12.09.) — deshalb hier zwei zusätzliche, strengere Mindest-Schwellen
@@ -2775,7 +2911,7 @@ body { transition: margin .25s ease; }
             <input type="number" id="sid-margin" step="0.005" value="0.01">
           </div>
         </div>
-        <div style="color:var(--muted);font-size:.72rem;margin-bottom:12px">
+        <div style="color:var(--muted);font-size:.82rem;margin-bottom:12px">
           Liegen bester und zweitbester Kandidat enger beieinander als dieser Wert,
           wird gar kein Name vergeben — ein falscher Name ist schlimmer als keiner.
           0 schaltet die Prüfung ab. Achtung: Die Schwellen hängen am Modell auf der
@@ -2783,11 +2919,11 @@ body { transition: margin .25s ease; }
           0.74–0.82 und eine fremde bei höchstens 0.59 — daher Basis 0.65 und
           Mindestabstand 0.05. Der alte Resemblyzer brauchte 0.85 bzw. 0.01.
         </div>
-        <button class="btn-save" onclick="saveSpeakerIdSettings()" style="margin-bottom:14px">SPEICHERN</button>
+        <button class="btn-save" onclick="saveSpeakerIdSettings()" style="margin-bottom:14px">SPEICHERN</button> <span class="adm-offen">● noch nicht gespeichert</span>
         <div class="admin-section-title" style="font-size:.85em">Eingelernte Sprecher</div>
         <div id="sid-enrollments"></div>
         <div class="admin-section-title" style="font-size:.85em;margin-top:18px">Wie gut passen die Stimmproben?</div>
-        <div style="font-size:.76rem;color:var(--muted);margin-bottom:8px;line-height:1.5">
+        <div style="font-size:.82rem;color:var(--muted);margin-bottom:8px;line-height:1.5">
           Jede Probe wird mit ihrer eigenen Person (ohne sich selbst) und mit der
           nächsten fremden Person verglichen.
           <span class="sid-tag sid-grenz">grenzwertig</span> = liegt an einer anderen Person
@@ -2804,30 +2940,12 @@ body { transition: margin .25s ease; }
 
     <!-- ── Debug tab ── -->
     <div id="admin-tab-ki" class="admin-tab-content">
-      <div class="admin-section-title">KI-Dienste</div>
+      <div class="admin-section-title">Antwort-Kette &amp; Dienste</div>
       <div class="adm-card">
         <div class="adm-card-title">🧭 Ablauf bei Ausfall</div>
         <div class="adm-card-sub">So läuft es gerade, von links nach rechts: Wer zuerst antwortet und wer einspringt,
           wenn er nichts liefert. Geändert wird unten unter „Aufgaben &amp; Zuweisung“.</div>
         <div id="ki-kette"></div>
-      </div>
-      <div class="adm-card">
-        <div class="adm-card-title">💶 Claude-Kosten</div>
-        <div class="adm-card-sub" id="ki-kosten-sub"></div>
-        <div id="ki-kosten"></div>
-      </div>
-      <div class="adm-card">
-        <div class="adm-card-title">📝 Prompt-Zusatz je Dienst</div>
-        <div class="adm-card-sub">Der gemeinsame System-Prompt (Persona, Funkregeln) gilt für alle. Hier steht nur, was
-          ein Modell zusätzlich braucht. Der Zusatz wird angehängt, sobald dieser Dienst antwortet, auch als Ausweich.
-          Leer = nichts angehängt.</div>
-        <div id="ki-zusatz"></div>
-      </div>
-      <div class="adm-card">
-        <div class="adm-card-title">🔌 Anbieter</div>
-        <div class="adm-card-sub">Zugänge zu den Diensten. Schlüssel werden nie angezeigt, nur ob einer gesetzt ist.
-          „Prüfen" fragt den Dienst direkt.</div>
-        <div id="ki-anbieter"></div>
       </div>
       <div class="adm-card">
         <div class="adm-card-title">🔗 Antwort-Kette Robert &amp; Susi</div>
@@ -2843,6 +2961,17 @@ body { transition: margin .25s ease; }
         </div>
       </div>
       <div class="adm-card">
+        <div class="adm-card-title">🧩 Aufgaben &amp; Zuweisung</div>
+        <div class="adm-card-sub">Welcher Dienst was erledigt. Graue Zeilen sind fest verdrahtet und nur zur Übersicht.</div>
+        <div id="ki-aufgaben"></div>
+        <div id="ki-stand" class="adm-hint"></div>
+      </div>
+      <div class="adm-card">
+        <div class="adm-card-title">💶 Claude-Kosten</div>
+        <div class="adm-card-sub" id="ki-kosten-sub"></div>
+        <div id="ki-kosten"></div>
+      </div>
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">⏱ Antwortzeiten der Anbieter</div>
         <div class="adm-card-sub">Jeder Modellaufruf des Funks wird gemessen (je Stufe der Kette). Median = typische Zeit,
           95 % = langsamste der 20 Antworten, „&gt; 10 s“ = so viele Antworten kamen zu spät fürs Gespräch.
@@ -2855,11 +2984,18 @@ body { transition: margin .25s ease; }
         </div>
         <div id="ki-zeiten"></div>
       </div>
-      <div class="adm-card">
-        <div class="adm-card-title">🧩 Aufgaben &amp; Zuweisung</div>
-        <div class="adm-card-sub">Welcher Dienst was erledigt. Graue Zeilen sind fest verdrahtet und nur zur Übersicht.</div>
-        <div id="ki-aufgaben"></div>
-        <div id="ki-stand" class="adm-hint"></div>
+      <div class="adm-card zu" data-klapp>
+        <div class="adm-card-title">🔌 Anbieter</div>
+        <div class="adm-card-sub">Zugänge zu den Diensten. Schlüssel werden nie angezeigt, nur ob einer gesetzt ist.
+          „Prüfen" fragt den Dienst direkt.</div>
+        <div id="ki-anbieter"></div>
+      </div>
+      <div class="adm-card zu" data-klapp>
+        <div class="adm-card-title">📝 Prompt-Zusatz je Dienst</div>
+        <div class="adm-card-sub">Der gemeinsame System-Prompt (Persona, Funkregeln) gilt für alle. Hier steht nur, was
+          ein Modell zusätzlich braucht. Der Zusatz wird angehängt, sobald dieser Dienst antwortet, auch als Ausweich.
+          Leer = nichts angehängt.</div>
+        <div id="ki-zusatz"></div>
       </div>
     </div>
 
@@ -2889,7 +3025,7 @@ body { transition: margin .25s ease; }
           <span id="gb-st" class="adm-hint" style="margin:0"></span>
         </div>
       </div>
-      <div class="adm-card">
+      <div class="adm-card zu" data-klapp>
         <div class="adm-card-title">3 · Ablauf bei einer neuen Box</div>
         <ol class="adm-hint" style="line-height:1.6;margin:0;padding-left:20px">
           <li>Dienst aus <code>gpubox/</code> auf die Box kopieren und starten (Start-Art steht in der Tabelle).</li>
@@ -2931,7 +3067,7 @@ body { transition: margin .25s ease; }
 
     <div id="admin-tab-debug" class="admin-tab-content">
       <div class="admin-section-title">Ablaufverfolgung Funksprüche</div>
-      <div style="font-size:.78rem;color:var(--muted);margin-bottom:14px;line-height:1.5">
+      <div style="font-size:.82rem;color:var(--muted);margin-bottom:14px;line-height:1.5">
         Jede gehörte Durchsage von Aufnahme bis Senden, Schritt für Schritt:
         <span class="dbg-dot dbg-ok"></span> ok ·
         <span class="dbg-dot dbg-warn"></span> Warnung ·
@@ -2963,6 +3099,7 @@ body { transition: margin .25s ease; }
 
     </div>
 
+    </div><!-- /admin-body -->
   </div>
 </div>
 
@@ -3918,7 +4055,7 @@ function doLogout() {
   clearInterval(rxLevelTimer); rxLevelTimer = null;
   if (rxAudioCtx) { rxAudioCtx.close(); rxAudioCtx = null; }
   rxGainNode = null; rxAnalyser = null;
-  closeAdmin();
+  closeAdmin(true);
   document.getElementById("login-section").style.display      = "block";
   document.getElementById("tx-section").style.display         = "none";
   document.getElementById("room-panel").style.display         = "none";
@@ -4736,12 +4873,147 @@ async function loadLast() {
 }
 
 function openAdmin() {
+  adminVorbereiten();
   document.getElementById("admin-overlay").classList.add("open");
+  document.documentElement.classList.add("admin-auf");
   showAdminTab("overview");
 }
-function closeAdmin() {
-  document.getElementById("admin-overlay").classList.remove("open");
+function closeAdmin(ohneFrage) {
+  const ov = document.getElementById("admin-overlay");
+  if (ohneFrage !== true && ov.classList.contains("open") && adminOffen.size &&
+      !confirm("Es gibt noch nicht gespeicherte Änderungen (" + adminOffenNamen() + "). Verwerfen und schließen?")) return;
+  // Erst das Feld verlassen: sein spätes "change" würde den Reiter sonst wieder als offen markieren
+  if (ov.contains(document.activeElement)) document.activeElement.blur();
+  adminOffen.clear(); adminOffenZeigen();
+  ov.classList.remove("open");
+  document.documentElement.classList.remove("admin-auf");
   stopDebugAutoRefresh();
+}
+
+// ── Nicht gespeicherte Änderungen ───────────────────────────────────────────
+// Ein Reiter mit offenen Änderungen wird beim Zurückkommen nicht neu geladen und
+// bekommt einen gelben Punkt. Schlüssel -> [Reiter, Bereich im Reiter, Adresse des Speicherns].
+const ADMIN_OFFEN = {
+  br:    ["bot", "#br-felder, #br-gruppe-nb", "/api/admin/bot/raeume"],
+  bw:    ["bot", "#bw-liste", "/api/admin/bots_weitere"],
+  bot:   ["bot", null, "/api/admin/bot"],
+  ue:    ["users", ".user-edit-row", "/api/admin/users/"],
+  srv:   ["server", "#srv-host, #srv-port, #srv-email, #srv-password", "/api/admin/server"],
+  kz:    ["konten", "#konten-zuordnung, #konten-server, #konten-repeater", "/api/admin/konten/zuordnung"],
+  kl:    ["konten", "#konten-liste", "/api/admin/konten/konto"],
+  ar:    ["autoreply", null, "/api/admin/auto-reply"],
+  cl:    ["crosslink", null, "/api/admin/crosslink"],
+  audio: ["audio", null, "/api/admin/settings"],
+  sid:   ["sprecher", null, "/api/admin/speaker-id"],
+  spiel: ["spielwiese", null, "/api/admin/spielwiese"],
+  ki:    ["ki", null, "/api/admin/ki_dienste"],
+  gb:    ["gpubox", null, "/api/admin/gpubox"],
+};
+// Felder, die nichts Speicherbares sind: Tests, Filter, Sofort-Schalter, eigene Eintrage-Zeilen
+const ADMIN_OHNE = /^(bot-test-|zwie-|na-neu-|rb-datum|rb-gruppe|stimme-|tts-|br-raum|br-bot|pl-|spiel-jetzt|spiel-t-|ki-zeiten|ar-test)/;
+const adminOffen = new Set();
+function adminOffenIn(panel) { return [...adminOffen].some(k => ADMIN_OFFEN[k][0] === panel); }
+function adminOffenNamen() {
+  const alle = ADMIN_GROUPS.flatMap(g => g.tabs);
+  return [...new Set([...adminOffen].map(k => k === "br" ? "Je Raum" : k === "bw" ? "Persona" : k === "bot" ? "KI-Funker"
+    : (alle.find(t => t[0] === ADMIN_OFFEN[k][0]) || [, k])[1]))].join(", ");
+}
+function adminSchmutzig(el) {
+  if (el.id && ADMIN_OHNE.test(el.id)) return;
+  const tab = el.closest(".admin-tab-content");
+  if (!tab) return;
+  const panel = tab.id.replace("admin-tab-", "");
+  const k = Object.keys(ADMIN_OFFEN).find(x => ADMIN_OFFEN[x][0] === panel &&
+    (!ADMIN_OFFEN[x][1] || el.closest(ADMIN_OFFEN[x][1])));
+  if (k && !adminOffen.has(k)) { adminOffen.add(k); adminOffenZeigen(); }
+}
+function adminGespeichert(url, opts) {
+  const m = (opts.method || "GET").toUpperCase();
+  if (m === "GET" || m === "DELETE") return;
+  const pfad = url.split("?")[0], koerper = typeof opts.body === "string" ? opts.body : "";
+  if (/^\{"(testen|pruefen)"/.test(koerper)) return;
+  Object.keys(ADMIN_OFFEN).forEach(k => {
+    const u = ADMIN_OFFEN[k][2];
+    if (u.endsWith("/") ? pfad.startsWith(u) : pfad === u) adminOffen.delete(k);
+  });
+  adminOffenZeigen();
+}
+function adminOffenZeigen() {
+  document.querySelectorAll(".admin-tab-content").forEach(d =>
+    d.classList.toggle("offen", adminOffenIn(d.id.replace("admin-tab-", ""))));
+  document.querySelectorAll("#admin-tabs .admin-tab").forEach(b =>
+    b.classList.toggle("offen", adminReiterOffen(b.dataset.tab)));
+  document.querySelectorAll(".admin-group").forEach(b => {
+    const g = ADMIN_GROUPS.find(x => x.id === b.dataset.group);
+    b.classList.toggle("offen", !!g && g.tabs.some(t => adminReiterOffen(t[0])));
+  });
+}
+// Beim KI-Funker teilen sich mehrere Reiter ein Speichern: Punkt an dem, wo getippt wurde
+let adminBotSub = new Set();
+function adminReiterOffen(id) {
+  const [panel, sub] = id.split(":");
+  if (panel !== "bot") return adminOffenIn(panel);
+  if (sub === "raeume") return adminOffen.has("br");
+  if (sub === "sprache" && adminOffen.has("bw")) return true;
+  if (!adminOffen.has("bot")) { adminBotSub.clear(); return false; }
+  return adminBotSub.has(sub || "verhalten");
+}
+
+let _adminBereit = false;
+function adminVorbereiten() {
+  if (_adminBereit) return;
+  _adminBereit = true;
+  const body = document.getElementById("admin-body");
+  const merken = e => {
+    if (!e.target.matches("input, select, textarea") ||
+        !document.getElementById("admin-overlay").classList.contains("open")) return;
+    const sub = e.target.closest(".bot-subtab-content");
+    if (sub && !(e.target.id && ADMIN_OHNE.test(e.target.id))) adminBotSub.add(sub.id.replace("bot-sub-", ""));
+    adminSchmutzig(e.target); adminOffenZeigen();
+  };
+  // Raum/Funker unter „Je Raum" wechseln zeichnet die Felder neu: vorher fragen
+  body.addEventListener("focusin", e => {
+    if (e.target.matches("#br-raum, #br-bot")) e.target.dataset.alt = e.target.value;
+  });
+  body.addEventListener("change", e => {
+    if (!e.target.matches("#br-raum, #br-bot")) return;
+    if (adminOffen.has("br") && !confirm("Änderungen für diesen Raum sind noch nicht gespeichert. Verwerfen?")) {
+      e.target.value = e.target.dataset.alt; e.stopPropagation(); return;
+    }
+    e.target.dataset.alt = e.target.value;
+    adminOffen.delete("br"); adminOffenZeigen();
+  }, true);
+  body.addEventListener("input", merken);
+  body.addEventListener("change", merken);
+  // Knöpfe, die Zeilen verschieben, anlegen oder löschen, ändern ebenfalls etwas
+  body.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (b && /^(kiKetteBewegen|kiKetteWeg|kiKetteStufe|addBotMemoryRow)\(/.test(b.getAttribute("onclick") || "") ||
+        b && b.closest("#bot-memory-list")) {
+      const sub = b.closest(".bot-subtab-content");
+      if (sub) adminBotSub.add(sub.id.replace("bot-sub-", ""));
+      const tab = document.querySelector(".admin-tab-content.active");
+      if (tab) { adminOffen.add(tab.id === "admin-tab-ki" ? "ki" : "bot"); adminOffenZeigen(); }
+    }
+  }, true);
+  window.addEventListener("beforeunload", e => { if (adminOffen.size) { e.preventDefault(); e.returnValue = ""; } });
+
+  // Karten zum Aufklappen
+  body.querySelectorAll(".adm-card[data-klapp] > .adm-card-title").forEach(t => {
+    t.setAttribute("role", "button"); t.tabIndex = 0;
+    const um = () => { const zu = t.parentElement.classList.toggle("zu"); t.setAttribute("aria-expanded", String(!zu)); };
+    t.setAttribute("aria-expanded", String(!t.parentElement.classList.contains("zu")));
+    t.addEventListener("click", um);
+    t.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); um(); } });
+  });
+  // Lange feste Erklärungen einklappen; alles mit Feldern, Knöpfen oder IDs bleibt stehen
+  body.querySelectorAll('.adm-card-sub, .adm-hint, div[style*="line-height"], div[style*="margin-bottom:8px"], div[style*="margin-bottom:10px"], div[style*="font-size:.72rem"]').forEach(d => {
+    if ((d.id && d.id !== "bot-einleitung") || d.closest(".adm-hilfe") || d.querySelector("[id],input,button,select,textarea,.dbg-dot") ||
+        d.style.border || d.textContent.trim().replace(/\s+/g, " ").length < 150) return;
+    const h = document.createElement("details"); h.className = "adm-hilfe";
+    const su = document.createElement("summary"); su.textContent = "Erklärung";
+    d.replaceWith(h); h.append(su, d);
+  });
 }
 
 // ── Robert-Analyse ──────────────────────────────────────────────────────────
@@ -4803,9 +5075,9 @@ async function promptAnsehen() {
     out.innerHTML =
       `<div style="color:var(--muted);margin-bottom:6px">${d.zeichen} Zeichen (≈ ${Math.round(d.zeichen / 3.5)} Tokens)</div>` +
       `<div style="border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:8px">
-         <div style="color:var(--accent);font-size:.7rem;margin-bottom:4px">SYSTEM</div><pre style="${pre}">${esc(d.system)}</pre></div>` +
+         <div style="color:var(--accent);font-size:.8rem;margin-bottom:4px">SYSTEM</div><pre style="${pre}">${esc(d.system)}</pre></div>` +
       d.messages.map(m => `<div style="border-left:3px solid ${m.role === "assistant" ? "var(--accent)" : "var(--border)"};padding:3px 8px;margin-bottom:4px">
-         <span style="color:var(--muted);font-size:.66rem">${esc(rolle[m.role] || m.role)}</span><pre style="${pre}">${esc(m.content)}</pre></div>`).join("");
+         <span style="color:var(--muted);font-size:.8rem">${esc(rolle[m.role] || m.role)}</span><pre style="${pre}">${esc(m.content)}</pre></div>`).join("");
   } catch (e) { out.textContent = "Fehler: " + e; }
 }
 
@@ -4821,27 +5093,27 @@ function rbZeile(x, farbe) {
   if (x.confidence != null) {
     const pz = Math.round(x.confidence * 100);
     const f  = pz >= 80 ? "var(--muted)" : (pz >= 65 ? "#c8a020" : "#c05050");
-    konf = ` <span style="color:${f};font-size:.62rem" title="Übereinstimmung zweier Whisper-Läufe — unter 65 % rät das Modell">${pz}%</span>`;
+    konf = ` <span style="color:${f};font-size:.8rem" title="Übereinstimmung zweier Whisper-Läufe — unter 65 % rät das Modell">${pz}%</span>`;
   }
   // Aus dem Antwort-Protokoll: Roberts Sendung steckt im Mitschnitt eines
   // anderen Sprechers (dichter Funkverkehr) — Prüfen/Anhören beziehen sich
   // dann auf DIESE gemischte Aufnahme, deshalb der Hinweis.
   const hinweis = x.gemischt
-    ? ` <span style="color:#c8a020;font-size:.62rem" title="Roberts Sendung liegt im selben Mitschnitt wie ein anderer Sprecher">⚠ gemischte Aufnahme</span>` : "";
+    ? ` <span style="color:#c8a020;font-size:.8rem" title="Roberts Sendung liegt im selben Mitschnitt wie ein anderer Sprecher">⚠ gemischte Aufnahme</span>` : "";
   const gek = x.gekuerzt
     ? ` <span style="color:var(--muted)" title="Text aus dem Log, auf 80 Zeichen gekürzt">…</span>` : "";
   if (!x.id) return `<div style="padding:2px 0;color:${farbe}">
     <span style="color:var(--muted)">${zeit}</span> <b>${wer}</b>: ${esc(x.text || "—")}${gek}
-    <span style="color:var(--muted);font-size:.62rem" title="keine passende Aufnahme im Archiv">(keine Aufnahme)</span></div>`;
+    <span style="color:var(--muted);font-size:.8rem" title="keine passende Aufnahme im Archiv">(keine Aufnahme)</span></div>`;
   return `<div style="padding:2px 0;color:${farbe}">
     <span style="color:var(--muted)">${zeit}</span> ${ton}<b>${wer}</b>: ${esc(x.text || "—")}${gek}${konf}${hinweis}
-    <button class="btn-save" style="padding:1px 6px;font-size:.62rem;margin-left:6px"
+    <button class="btn-save" style="padding:1px 6px;font-size:.8rem;margin-left:6px"
             onclick="compareTranscript(${x.id}, this, false)" title="dreimal über die GPU-Box — deckt Rateversuche auf">PRÜFEN</button>
-    <button class="btn-save" style="padding:1px 6px;font-size:.62rem;margin-left:3px"
+    <button class="btn-save" style="padding:1px 6px;font-size:.8rem;margin-left:3px"
             onclick="compareTranscript(${x.id}, this, true)" title="zusätzlich lokale Modelle (langsam, ca. 1 Min.)">+LOKAL</button>
-    <button class="btn-save" style="padding:1px 6px;font-size:.62rem;margin-left:3px"
+    <button class="btn-save" style="padding:1px 6px;font-size:.8rem;margin-left:3px"
             onclick="compareTranscript(${x.id}, this, 'gemini')" title="zwei GPU-Läufe plus Gemini als unabhängige zweite Meinung">+GEMINI</button>
-    <button class="btn-save" style="padding:1px 6px;font-size:.62rem;margin-left:3px"
+    <button class="btn-save" style="padding:1px 6px;font-size:.8rem;margin-left:3px"
             onclick="compareTranscript(${x.id}, this, 'mistral')" title="zwei GPU-Läufe plus Voxtral (Mistral), roh ohne Filter">+VOXTRAL</button>
     <div class="rb-cmp" style="display:none;margin:4px 0 4px 18px"></div></div>`;
 }
@@ -4876,14 +5148,14 @@ function renderRobertChat(gruppe) {
   const zeit = new Date(erste.timestamp * 1000).toLocaleString("de-DE");
   const nr = antworten.length > 1 ? `${antworten.length} Antworten` : (erste.id ? "#" + erste.id : "ohne Aufnahme");
   return `<div style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px">
-    <div style="color:var(--muted);font-size:.72rem;margin-bottom:6px">${zeit} · ${esc(erste.room || "")} · ${nr}${antworten.some(c => c.aus_protokoll) ? " · aus Roberts Antwort-Protokoll" : ""}</div>
+    <div style="color:var(--muted);font-size:.8rem;margin-bottom:6px">${zeit} · ${esc(erste.room || "")} · ${nr}${antworten.some(c => c.aus_protokoll) ? " · aus Roberts Antwort-Protokoll" : ""}</div>
     ${zeilen.map(z => rbZeile(z.x, z.antwort ? "var(--accent)" : "var(--text-muted)") +
       (z.antwort && z.x.id ? `<div style="margin:2px 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <select class="rb-model" style="font-size:.7rem"></select>
-      <button class="btn-save" style="padding:2px 8px;font-size:.66rem"
+      <select class="rb-model" style="font-size:.8rem"></select>
+      <button class="btn-save" style="padding:2px 8px;font-size:.8rem"
               data-bot="${esc(z.x.callsign || "")}"
               onclick="replayArchive(${z.x.id}, this)">MODELL ERNEUT FRAGEN</button>
-      <span class="rb-replay" style="font-size:.78rem"></span>
+      <span class="rb-replay" style="font-size:.8rem"></span>
     </div>` : "")).join("")}</div>`;
 }
 
@@ -4951,14 +5223,16 @@ function showBotSubTab(name) {
     d.classList.toggle("active", d.id === "bot-sub-" + name));
 }
 
-// Zweistufige Navigation: Gruppe -> Reiter. Die Reiter-IDs (admin-tab-<id>) bleiben
-// unveraendert, nur die Leiste oben ist neu geordnet.
+// Zweistufige Navigation: Gruppe -> Reiter. "bot:quellen" = Bereich bot-sub-quellen im Reiter
+// admin-tab-bot; diese Bereiche teilen sich ein Laden und ein SPEICHERN.
 const ADMIN_GROUPS = [
   {id: "start",  icon: "🏠", label: "Übersicht", tabs: [["overview", "Übersicht"]]},
-  {id: "zugang", icon: "👥", label: "Zugang",    tabs: [["users", "Benutzer"], ["rooms", "Räume"], ["konten", "FRN-Konten"], ["server", "FRN-Server"], ["crosslink", "Crosslink"]]},
-  {id: "robert", icon: "🤖", label: "Robert",    tabs: [["bot", "KI-Funker"], ["robert", "Gespräche analysieren"], ["prompt", "Kompletter Prompt"], ["autoreply", "Namens-Antwort"], ["spielwiese", "Spielwiese"]]},
-  {id: "audio",  icon: "🎙", label: "Funk & Audio", tabs: [["audio", "Transkription & Archiv"], ["sprecher", "Sprecher-Erkennung"]]},
-  {id: "system", icon: "🛠", label: "System",    tabs: [["ki", "KI-Dienste"], ["gpubox", "GPU-Box"], ["dienste", "Dienste & Geräte"], ["status", "Räume & Verbindungen"], ["debug", "Ablaufverfolgung"], ["gdebug", "Gesprächs-Debug"]]},
+  {id: "zugang", icon: "👥", label: "Zugang",    tabs: [["rooms", "Räume"], ["users", "Benutzer"], ["konten", "FRN-Konten"], ["server", "FRN-Server"], ["crosslink", "Crosslink"]]},
+  {id: "robert", icon: "🤖", label: "Robert",    tabs: [["bot", "Verhalten"], ["bot:sprache", "Persona"], ["bot:quellen", "Quellen"], ["bot:memory", "Gedächtnis"], ["bot:raeume", "Je Raum"], ["autoreply", "Namens-Antwort"]]},
+  {id: "gespraeche", icon: "💬", label: "Gespräche", tabs: [["robert", "Auswerten"], ["bot:test", "Trockentest"], ["spielwiese", "Spielwiese"], ["prompt", "Kompletter Prompt"], ["gdebug", "Gesprächs-Debug"]]},
+  {id: "technik", icon: "🧠", label: "KI-Technik", tabs: [["ki", "Antwort-Kette & Dienste"], ["bot:modell", "Modelle & Schlüssel"], ["bot:stimme", "Sprachausgabe"], ["gpubox", "GPU-Box"]]},
+  {id: "audio",  icon: "🎙", label: "Audio",     tabs: [["audio", "Transkription & Archiv"], ["sprecher", "Sprecher-Erkennung"]]},
+  {id: "system", icon: "🛠", label: "System",    tabs: [["dienste", "Dienste & Geräte"], ["status", "Räume & Verbindungen"], ["debug", "Ablaufverfolgung"]]},
 ];
 
 // Basis-Installation ohne KI: KI-Reiter ausblenden (window._features kommt aus /api/config)
@@ -4969,14 +5243,15 @@ function adminGruppen() {
   if (!f.ki) ["bot", "robert", "prompt", "autoreply", "spielwiese", "ki", "gpubox", "debug", "gdebug"].forEach(x => aus.add(x));
   if (!f.sprecher) aus.add("sprecher");
   if (!f.dienste) aus.add("dienste");
-  return ADMIN_GROUPS.map(g => ({...g, tabs: g.tabs.filter(t => !aus.has(t[0]))})).filter(g => g.tabs.length);
+  return ADMIN_GROUPS.map(g => ({...g, tabs: g.tabs.filter(t => !aus.has(t[0].split(":")[0]))})).filter(g => g.tabs.length);
 }
 
+const adminZuletzt = {};   // je Gruppe der zuletzt offene Reiter
 function adminNavBauen() {
   const gbox = document.getElementById("admin-groups");
   if (!gbox || gbox.childElementCount) return;
   gbox.innerHTML = adminGruppen().map(g =>
-    `<button class="admin-group" data-group="${g.id}" onclick="showAdminTab('${g.tabs[0][0]}')">` +
+    `<button class="admin-group" data-group="${g.id}" onclick="showAdminTab(adminZuletzt['${g.id}'] || '${g.tabs[0][0]}')">` +
     `<span class="ag-icon">${g.icon}</span><span class="ag-label">${esc(g.label)}</span></button>`).join("");
 }
 
@@ -4986,6 +5261,7 @@ function statusSeiteLaden(neu) {
   if (neu || !f.getAttribute("src")) f.setAttribute("src", TX_BASE + "/status?t=" + Date.now());
 }
 
+let adminPanelAktiv = "";
 function showAdminTab(name) {
   adminNavBauen();
   const grp = adminGruppen().find(g => g.tabs.some(t => t[0] === name)) || adminGruppen()[0];
@@ -4997,9 +5273,29 @@ function showAdminTab(name) {
   ).join("") : "";
   document.querySelectorAll(".admin-tab-content").forEach(d =>
     d.classList.remove("active"));
-  const el = document.getElementById("admin-tab-" + name);
-  if (el) {
-    el.classList.add("active");
+  adminZuletzt[grp.id] = name;
+  // Aktiven Reiter in die Mitte wischen, falls die Leiste breiter ist als der Schirm
+  document.querySelectorAll(".admin-group.active, #admin-tabs .admin-tab.active").forEach(b => {
+    b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - (b.parentElement.clientWidth - b.offsetWidth) / 2;
+  });
+  document.getElementById("admin-body").scrollTop = 0;
+  const [panel, sub] = name.split(":");
+  if (panel === "bot") {
+    const s = sub || "verhalten";
+    showBotSubTab(s);
+    document.getElementById("bot-titel").textContent = (grp.tabs.find(t => t[0] === name) || ["", "KI-Funker"])[1];
+    const ein = document.getElementById("bot-einleitung");
+    (ein.closest(".adm-hilfe") || ein).style.display = s === "verhalten" ? "" : "none";
+    document.getElementById("bot-savebar").style.display = s === "raeume" || s === "test" ? "none" : "";
+    if (s === "raeume" && !adminOffen.has("br")) loadBotRaeume();
+  }
+  const botWarAktiv = adminPanelAktiv === "bot" && panel === "bot";
+  adminPanelAktiv = panel;
+  const el = document.getElementById("admin-tab-" + panel);
+  if (el) el.classList.add("active");
+  adminOffenZeigen();
+  // Offene Änderungen nicht durch Neuladen überschreiben
+  if (el && !adminOffenIn(panel) && !botWarAktiv) {
     if (name === "overview")  loadOverview();
     if (name === "users")     loadUsers();
     if (name === "status")    loadStatus();
@@ -5011,7 +5307,7 @@ function showAdminTab(name) {
     if (name === "spielwiese") { spielLaden(); plaeneLaden(); }
     if (name === "server")    loadServerTab();
     if (name === "autoreply") loadAutoReplyAdmin();
-    if (name === "bot")       loadBotAdmin();
+    if (panel === "bot")      loadBotAdmin();
     if (name === "robert")    loadRobertChats();
     if (name === "prompt")    promptAnsehen();
     if (name === "crosslink") loadCrosslink();
@@ -5115,7 +5411,51 @@ async function gdebugLaden(still) {
 }
 
 // ── Übersicht (Read-only Zusammenfassung) ────────────────────────────────────
+// Räume mit Zustand und Schalter
+function raumZustand(room) {
+  if (room.aus) return ["", "ausgeschaltet"];
+  if (!room.stream) return ["ok", "nur Senden, kein Empfang"];
+  if (room.stream_aktiv === null) return ["", "Empfang: Zustand unbekannt"];
+  return room.stream_aktiv ? ["ok", "Empfang läuft"] : ["fehler", "Empfang steht"];
+}
+function raumSchalter(room) {
+  return `<button class="raum-schalter ${room.aus ? "aus" : "an"}" title="${room.aus ? "Raum einschalten" : "Raum ausschalten (abmelden)"}"
+    onclick="schalteRoom(${escJs(room.mount)}, ${room.aus ? "false" : "true"})">⏻ ${room.aus ? "Aus" : "An"}</button>`;
+}
+async function ovRaeumeLaden() {
+  const el = document.getElementById("ov-raeume");
+  try {
+    const r = await adminFetch("/api/admin/rooms");
+    const d = await r.json();
+    if (!r.ok || d.error) { el.textContent = "Fehler: " + (d.error || r.status); return; }
+    el.innerHTML = (d.rooms || []).map(room => {
+      const [art, text] = raumZustand(room);
+      return `<div class="ov-raum"><span class="ov-punkt ${art}"></span>
+        <div class="n">${esc(room.name)}<small>${esc(text)}${room.fremd ? " · 🌐 " + esc(room.frn_server) : ""}</small></div>
+        ${raumSchalter(room)}</div>`;
+    }).join("") || "Noch keine Räume.";
+  } catch (e) { el.textContent = "Fehler: " + e; }
+}
+async function ovDiensteLaden() {
+  const f = window._features, karte = document.getElementById("ov-dienste-karte"), el = document.getElementById("ov-dienste");
+  if (f && !f.dienste) return;
+  karte.style.display = "";
+  try {
+    const r = await adminFetch("/api/admin/dienste");
+    const d = await r.json();
+    if (!r.ok || d.error) { el.textContent = "Fehler: " + (d.error || r.status); return; }
+    const alle = [...d.pi.units, ...d.pi.docker, ...d.pi.http].map(e => ({...e, ort: "Pi"}))
+      .concat([...d.box_http, ...((d.box_ssh || {}).units || [])].map(e => ({...e, ort: "GPU-Box"})));
+    const schlecht = alle.filter(e => e.status === "fehler" || e.status === "warn");
+    if ((d.robert || {}).enabled === false) schlecht.push({name: "Robert ist ausgeschaltet", ort: "KI", status: "warn"});
+    el.innerHTML = (schlecht.length ? schlecht.map(e =>
+      `<div class="ov-raum"><span class="ov-punkt ${esc(e.status)}"></span><div class="n">${esc(e.name)}<small>${esc(e.ort)}${e.detail ? " · " + esc(e.detail) : ""}</small></div></div>`).join("")
+      : `<div class="ov-raum"><span class="ov-punkt ok"></span><div class="n">Alles läuft<small>${alle.length} Dienste geprüft</small></div></div>`) +
+      `<div style="margin-top:8px"><button class="ov-change" onclick="showAdminTab('dienste')">Alle Dienste →</button></div>`;
+  } catch (e) { el.textContent = "Fehler: " + e; }
+}
 async function loadOverview() {
+  ovRaeumeLaden(); ovDiensteLaden();
   const body = document.getElementById("overview-body");
   try {
     const r = await adminFetch("/api/admin/overview");
@@ -5131,7 +5471,7 @@ async function loadOverview() {
            <div style="color:#f0b429;margin-bottom:4px">⚠ Stummgeschaltet (per Funkbefehl „aus“ oder Raum-Einstellung)</div>${stumm}
            <div class="adm-hint">Per Funk in diesem Raum wieder einschalten geht auch mit „Robert, an“.</div></div>`
       : "";
-    body.innerHTML = warnung + (d.groups || []).map(g => {
+    body.innerHTML = warnung + '<div class="ov-raster">' + (d.groups || []).map(g => {
       const rows = g.items.map(([label, value, active]) => {
         let vhtml;
         const rest = typeof value === "string" ? value.replace(/^(AN|AUS)\s*/, "") : "";
@@ -5147,7 +5487,7 @@ async function loadOverview() {
       return `<div class="ov-card">
         <div class="ov-head"><span>${g.icon || ""} ${esc(g.title)}</span>${change}</div>
         ${rows}</div>`;
-    }).join("");
+    }).join("") + "</div>";
   } catch(e) {
     body.textContent = "Fehler beim Laden: " + e;
   }
@@ -5167,7 +5507,16 @@ async function botRaumAn(btn) {
 
 function adminFetch(url, opts = {}) {
   opts.headers = Object.assign({}, opts.headers, { "X-Token": authToken });
-  return fetch(`${TX_BASE}${url}`, opts);
+  const p = fetch(`${TX_BASE}${url}`, opts);
+  if (!opts.method || opts.method === "GET") return p;
+  return p.then(async r => {
+    if (r.ok) {
+      let fehler = false;
+      try { fehler = !!(await r.clone().json()).error; } catch (e) {}
+      if (!fehler) adminGespeichert(url, opts);
+    }
+    return r;
+  });
 }
 
 // ── Users ──────────────────────────────────────────────────────────────────
@@ -5192,14 +5541,14 @@ async function loadUsers() {
     const tr = document.createElement("tr");
     tr.dataset.username = u.username;
     tr.innerHTML = `
-      <td><b>${esc(u.username)}</b><br>
+      <td class="kopf"><b>${esc(u.username)}</b><br>
           <small style="color:var(--muted);font-size:0.8em">${esc(u.callsign)}</small></td>
-      <td><span style="color:var(--muted);font-size:0.85em">${esc(roomName)}</span></td>
-      <td><span class="badge ${roleCls}">${roleText}</span></td>
-      <td style="white-space:nowrap">
-        <button class="btn-icon edit" style="margin-right:4px"
+      <td data-l="Standard-Raum"><span style="color:var(--muted)">${esc(roomName)}</span></td>
+      <td data-l="Rolle"><span class="badge ${roleCls}">${roleText}</span></td>
+      <td class="knoepfe" style="white-space:nowrap">
+        <button class="btn-icon edit" style="margin-right:14px" title="Ändern"
           onclick="toggleUserEdit(this)">✎</button>
-        <button class="btn-icon"
+        <button class="btn-icon" title="Löschen"
           onclick="deleteUser(${escJs(u.username)})">✕</button>
       </td>`;
     tbody.appendChild(tr);
@@ -5214,7 +5563,7 @@ async function loadUsers() {
     etr.dataset.username = u.username;
     etr.style.display = "none";
     etr.innerHTML = `
-      <td colspan="4" style="padding:10px 10px 14px;background:var(--inset)">
+      <td class="kopf" colspan="4" style="padding:10px 10px 14px;background:var(--inset)">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
           <div class="form-field">
             <label>Callsign</label>
@@ -5225,7 +5574,7 @@ async function loadUsers() {
             <select class="ue-room" style="background:var(--panel)">${roomSelOpts}</select>
           </div>
         </div>
-        <button class="btn-save" style="font-size:0.62em;padding:7px 16px"
+        <button class="btn-save" style="padding:7px 16px"
           onclick="saveUser(this)">SPEICHERN</button>
         <span class="ue-msg" style="margin-left:10px;font-size:0.8em"></span>
       </td>`;
@@ -5314,17 +5663,14 @@ async function loadRooms() {
   tbody.innerHTML = "";
   (data.rooms || []).forEach(room => {
     const tr = document.createElement("tr");
+    const [art, text] = raumZustand(room);
     tr.innerHTML = `
-      <td><code>${esc(room.mount)}</code></td>
-      <td>${esc(room.name)}${room.aus ? ' <small style="color:#e57373">AUS</small>' : ""}</td>
-      <td><small>${esc(room.callsign)}</small></td>
-      <td><small>${esc(room.frn_server)}:${esc(String(room.frn_port))}${room.fremd ? " 🌐" : ""}</small></td>
-      <td><small>${room.stream ? (room.stream_aktiv === null ? "⚪ " : room.stream_aktiv ? "🟢 " : "🔴 ") + (room.relay ? "über TX (ein Konto)" : esc(room.stream_server) + ":" + esc(String(room.stream_port))) : "–"}</small></td>
-      <td><button class="btn-icon" title="${room.aus ? "Raum ist AUS – einschalten" : "Raum ausschalten (abmelden)"}"
-                  style="color:${room.aus ? "#e57373" : "#81c784"}"
-                  onclick="schalteRoom(${escJs(room.mount)}, ${room.aus ? "false" : "true"})">⏻</button>
-          <button class="btn-icon" title="Ändern" onclick='editRoom(${esc(JSON.stringify(room))})'>✎</button>
-          <button class="btn-icon" onclick="deleteRoom(${escJs(room.mount)})">✕</button></td>`;
+      <td class="kopf"><b>${esc(room.name)}</b><br><small style="color:var(--muted)">${esc(room.mount)}</small></td>
+      <td data-l="Callsign"><small>${esc(room.callsign)}</small></td>
+      <td data-l="FRN-Server"><small>${esc(room.frn_server)}:${esc(String(room.frn_port))}${room.fremd ? " 🌐" : ""}</small></td>
+      <td data-l="Empfang"><small><span class="ov-punkt ${art}" style="display:inline-block;width:10px;height:10px;margin-right:6px"></span>${esc(text)}${room.relay ? " · ein Konto" : ""}</small></td>
+      <td class="knoepfe"><div class="adm-knoepfe">${raumSchalter(room)}
+          <button class="btn-icon edit" title="Ändern oder löschen" onclick='editRoom(${esc(JSON.stringify(room))})'>✎</button></div></td>`;
     tbody.appendChild(tr);
   });
 }
@@ -5339,7 +5685,7 @@ async function addRoom() {
   const port  = document.getElementById("nr-port").value.trim();
 
   if (!mount || !name || !email || !pw) {
-    showMsg("msg-rooms", "Mount, Name, E-Mail und Passwort erforderlich", "error"); return;
+    showMsg("msg-rooms-neu", "Mount, Name, E-Mail und Passwort erforderlich", "error"); return;
   }
 
   const body = { mount, name, callsign: cs, email, password: pw,
@@ -5361,8 +5707,8 @@ async function addRoom() {
     body: JSON.stringify(body)
   });
   const data = await r.json();
-  if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
-  showMsg("msg-rooms", `Raum '${mount}' angelegt.` + (data.stream_fehler ? ` Empfang: ${data.stream_fehler}` : ""),
+  if (!r.ok) { showMsg("msg-rooms-neu", data.error, "error"); return; }
+  showMsg("msg-rooms-neu", `Raum '${mount}' angelegt.` + (data.stream_fehler ? ` Empfang: ${data.stream_fehler}` : ""),
           data.stream_fehler ? "error" : "ok");
   ["nr-mount","nr-name","nr-callsign","nr-email","nr-password","nr-server","nr-port",
    "nr-s-email","nr-s-password","nr-s-callsign","nr-land","nr-stadt","nr-band","nr-eintritt"]
@@ -5439,9 +5785,10 @@ async function schalteRoom(mount, aus) {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aus })
   });
   const data = await r.json();
-  if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
-  showMsg("msg-rooms", `Raum '${mount}': ${(data.meldungen || []).join("; ")}`, "ok");
-  loadRooms();
+  const ziel = adminPanelAktiv === "overview" ? "msg-ov" : "msg-rooms";
+  if (!r.ok) { showMsg(ziel, data.error, "error"); return; }
+  showMsg(ziel, `Raum '${mount}': ${(data.meldungen || []).join("; ")}`, "ok");
+  if (ziel === "msg-ov") ovRaeumeLaden(); else loadRooms();
 }
 
 async function deleteRoom(mount) {
@@ -5451,6 +5798,7 @@ async function deleteRoom(mount) {
   const data = await r.json();
   if (!r.ok) { showMsg("msg-rooms", data.error, "error"); return; }
   showMsg("msg-rooms", `Raum '${mount}' gelöscht.`, "ok");
+  document.getElementById("room-edit-card").style.display = "none";
   loadRooms(); fetchRoomsAndShow();
 }
 
@@ -5478,11 +5826,11 @@ async function loadStatus() {
   (d.rooms || []).forEach(room => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><code>${esc(room.mount)}</code></td>
-      <td>${esc(room.name)}</td>
-      <td><span class="badge ${room.connected ? 'badge-ok' : 'badge-user'}">
+      <td data-l="Mount"><code>${esc(room.mount)}</code></td>
+      <td data-l="Raum">${esc(room.name)}</td>
+      <td data-l="FRN"><span class="badge ${room.connected ? 'badge-ok' : 'badge-user'}">
         ${room.connected ? 'Verbunden' : 'Getrennt'}</span></td>
-      <td><span class="badge ${room.tx_locked ? 'badge-admin' : 'badge-user'}">
+      <td data-l="TX"><span class="badge ${room.tx_locked ? 'badge-admin' : 'badge-user'}">
         ${room.tx_locked ? 'AKTIV' : 'Frei'}</span></td>`;
     tbody.appendChild(tr);
   });
@@ -5896,9 +6244,9 @@ async function loadNotizVorschlaege(antwort) {
       <details style="font-size:.78em;color:var(--text-muted)"><summary>Gesprächsausschnitt</summary>
         <pre style="white-space:pre-wrap;margin:4px 0">${esc(v.quelle || "")}</pre></details>
       <div style="display:flex;gap:6px;margin-top:6px">
-        <button class="btn-save" style="padding:3px 10px;font-size:.7rem"
+        <button class="btn-save" style="padding:3px 10px;font-size:.8rem"
                 onclick="notizVorschlag(${escJs(v.id)},'uebernehmen',this)">ÜBERNEHMEN</button>
-        <button class="btn-save" style="padding:3px 10px;font-size:.7rem;background:none;border:1px solid var(--dim);color:var(--muted)"
+        <button class="btn-save" style="padding:3px 10px;font-size:.8rem;background:none;border:1px solid var(--dim);color:var(--muted)"
                 onclick="notizVorschlag(${escJs(v.id)},'verwerfen',this)">VERWERFEN</button>
       </div></div>`;
   }).join("");
@@ -5957,7 +6305,7 @@ function addBotMemoryRow(name = "", notes = "", einmalig = false, danach = "") {
                      color:var(--muted);border-radius:6px;padding:6px 10px;cursor:pointer">✕</button>
     </div>
     <div style="display:flex;gap:8px;align-items:center;margin-top:4px;padding-left:148px;flex-wrap:wrap">
-      <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-muted);cursor:pointer"
+      <label style="display:flex;align-items:center;gap:6px;font-size:.8rem;color:var(--text-muted);cursor:pointer"
              title="Auftrag: wird nach der Antwort, die ihn erledigt, durch „danach“ ersetzt oder gelöscht">
         <input type="checkbox" class="bm-einmalig" ${einmalig ? "checked" : ""}
                onchange="this.closest('.bot-mem-row').querySelector('.bm-danach').style.display = this.checked ? '' : 'none'">
@@ -6371,7 +6719,7 @@ function nachrichtenZeigen(liste) {
                `<b>an ${esc(n.an)}</b> <span style="color:var(--muted)">von ${esc(n.von || "?")} · ${esc(zeit(n.ts))}</span> · ${status}` +
                ` <button type="button" class="btn-icon" style="float:right" title="Löschen" data-id="${esc(n.id)}" onclick="nachrichtLoeschen(this.dataset.id)">✕</button>` +
                `<div style="margin-top:4px">${esc(n.satz)}</div>` +
-               `<div style="color:var(--muted);font-size:.74rem">gehört: „${esc(n.original)}"</div></div>`;
+               `<div style="color:var(--muted);font-size:.8rem">gehört: „${esc(n.original)}"</div></div>`;
       }).join("")
     : '<span style="color:var(--muted)">Keine Nachrichten hinterlegt.</span>';
 }
@@ -7139,8 +7487,8 @@ async function testBot() {
       // Roh-Ausgabe des Modells (vor SKIP-Auswertung / think-Filter) mit anzeigen
       const raw = (d.raw || "").trim();
       const rawBlock = raw
-        ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:.75rem;color:var(--muted)">Roh-Ausgabe des Modells</summary>
-             <pre style="white-space:pre-wrap;word-break:break-word;font-size:.75rem;margin:6px 0 0;padding:8px;
+        ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:.8rem;color:var(--muted)">Roh-Ausgabe des Modells</summary>
+             <pre style="white-space:pre-wrap;word-break:break-word;font-size:.8rem;margin:6px 0 0;padding:8px;
                   background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text)">${esc(raw)}</pre></details>`
         : "";
       out.innerHTML = head + rawBlock;
@@ -7163,7 +7511,7 @@ function _zwieZeile(wer, text, info, farbe) {
   const div = document.createElement("div");
   div.style.margin = "4px 0";
   div.innerHTML = `<b style="color:${farbe || "var(--text)"}">${esc(wer)}:</b> ${esc(text)}` +
-    (info ? ` <span style="color:var(--muted);font-size:.75rem">(${esc(info)})</span>` : "");
+    (info ? ` <span style="color:var(--muted);font-size:.8rem">(${esc(info)})</span>` : "");
   box.appendChild(div);
   return div;
 }
@@ -7472,8 +7820,8 @@ async function replayTrace(room, ts, btn) {
         : `🤐 [${esc(d.model)}] SKIP <span style="color:var(--muted)">(${d.seconds}s)</span>`;
       const raw = (d.raw || "").trim();
       const rawBlock = raw
-        ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:.75rem;color:var(--muted)">Roh-Ausgabe</summary>
-             <pre style="white-space:pre-wrap;word-break:break-word;font-size:.75rem;margin:6px 0 0;padding:8px;
+        ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:.8rem;color:var(--muted)">Roh-Ausgabe</summary>
+             <pre style="white-space:pre-wrap;word-break:break-word;font-size:.8rem;margin:6px 0 0;padding:8px;
                   background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text)">${esc(raw)}</pre></details>`
         : "";
       out.innerHTML = head + rawBlock;
@@ -7554,7 +7902,7 @@ async function loadSpeakerIdSettings() {
           <span style="flex:1">${esc(e.name)} <span style="color:var(--muted)">(${e.samples} Beispiel${e.samples === 1 ? "" : "e"})</span></span>
           <button type="button" onclick="deleteSpeakerEnrollment(${escJs(e.name)}, this)"
                   style="background:none;border:1px solid var(--dim);color:var(--muted);
-                         border-radius:6px;padding:3px 8px;cursor:pointer;font-size:.78rem">✕ löschen</button>
+                         border-radius:6px;padding:3px 8px;cursor:pointer;font-size:.8rem">✕ löschen</button>
         </div>`).join("");
     }
     loadSprecherUebersicht();
@@ -7755,8 +8103,8 @@ async function loadDebugTraces() {
         ? `<div class="dbg-replay" style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
              <select class="dbg-replay-model"
                     style="flex:0 0 220px;background:var(--bg);color:var(--text);border:1px solid var(--border);
-                           border-radius:6px;padding:5px 8px;font-size:.78rem">${dbgModelOptions()}</select>
-             <button class="btn-save" style="padding:5px 10px;font-size:.78rem"
+                           border-radius:6px;padding:5px 8px;font-size:.8rem">${dbgModelOptions()}</select>
+             <button class="btn-save" style="padding:5px 10px;font-size:.8rem"
                      onclick="replayTrace(${escJs(tr.room)}, ${tr.ts}, this)">Nochmal testen</button>
              <div class="dbg-replay-result" style="display:none;font-size:.8rem;flex-basis:100%"></div>
            </div>`
@@ -7766,8 +8114,8 @@ async function loadDebugTraces() {
         ? `<div class="dbg-enroll" style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
              <input type="text" class="dbg-enroll-name" placeholder="Name (Sprecher-ID einlernen)"
                     style="flex:0 0 200px;background:var(--bg);color:var(--text);border:1px solid var(--border);
-                           border-radius:6px;padding:5px 8px;font-size:.78rem">
-             <button class="btn-save" style="padding:5px 10px;font-size:.78rem"
+                           border-radius:6px;padding:5px 8px;font-size:.8rem">
+             <button class="btn-save" style="padding:5px 10px;font-size:.8rem"
                      onclick="enrollSpeaker(${escJs(audioStep.audio)}, this)">Als Sprecher einlernen</button>
              <div class="dbg-enroll-result" style="display:none;font-size:.8rem;flex-basis:100%"></div>
            </div>`
@@ -7847,7 +8195,7 @@ async function spielLaden(nurStatus) {
   const box = document.getElementById("spiel-zeilen");
   const unten = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
   box.innerHTML = d.zeilen.length ? d.zeilen.map(z =>
-    `<div style="margin:3px 0"><span style="color:var(--muted);font-size:.75rem">${_spielZeit(z.t)}</span>
+    `<div style="margin:3px 0"><span style="color:var(--muted);font-size:.8rem">${_spielZeit(z.t)}</span>
      <b style="color:${z.bot ? "#e879f9" : "#38bdf8"}">${esc(z.wer)}:</b> ${esc(z.text)}</div>`).join("")
     : "<small>Noch nichts gesprochen.</small>";
   if (unten) box.scrollTop = box.scrollHeight;
@@ -7909,7 +8257,7 @@ async function spielTrocken() {
   const zeile = (wer, text, info, farbe) => {
     const div = document.createElement("div"); div.style.margin = "4px 0";
     div.innerHTML = `<b style="color:${farbe}">${esc(wer)}:</b> ${esc(text)}` +
-      (info ? ` <span style="color:var(--muted);font-size:.75rem">(${esc(info)})</span>` : "");
+      (info ? ` <span style="color:var(--muted);font-size:.8rem">(${esc(info)})</span>` : "");
     box.appendChild(div); return div;
   };
   _spielT = {halt: false, ctrl: null};
@@ -7976,9 +8324,9 @@ async function kontenLaden() {
   st.innerHTML = html;
   document.getElementById("konten-zuordnung").innerHTML = d.raeume.map(raum => {
     const z = d.zuordnung.raeume[raum.mount] || {};
-    return `<tr data-mount="${esc(raum.mount)}"><td>${esc(raum.name)}<br><small>${esc(raum.mount)}</small></td>
-      <td><select data-rolle="stream">${kontoOptionen(z.stream, "— aus env-Datei —")}</select></td>
-      <td><select data-rolle="tx">${kontoOptionen(z.tx, "— aus tx_rooms.json —")}</select></td></tr>`;
+    return `<tr data-mount="${esc(raum.mount)}"><td class="kopf"><b>${esc(raum.name)}</b><br><small>${esc(raum.mount)}</small></td>
+      <td class="feld" data-l="Stream (Mithören/Archiv)"><select data-rolle="stream">${kontoOptionen(z.stream, "— aus env-Datei —")}</select></td>
+      <td class="feld" data-l="TX (Senden)"><select data-rolle="tx">${kontoOptionen(z.tx, "— aus tx_rooms.json —")}</select></td></tr>`;
   }).join("");
   document.getElementById("konten-server").innerHTML = kontoOptionen(d.zuordnung.server, "— nicht verwaltet —");
   const rep = (d.zuordnung.repeater || []).map(e => e.toLowerCase());
@@ -7986,16 +8334,16 @@ async function kontenLaden() {
     `<label><input type="checkbox" value="${esc(k.email)}"${rep.includes(k.email.toLowerCase()) ? " checked" : ""}> ${esc(k.name)}</label>`).join("");
   document.getElementById("konten-liste").innerHTML = d.konten.map((k, i) => `
     <tr data-i="${i}">
-      <td><input type="text" data-f="name" value="${esc(k.name)}"></td>
-      <td><small>${esc(k.email)}</small></td>
-      <td><input type="password" data-f="password" placeholder="${k.passwort ? "unverändert" : "FEHLT"}" autocomplete="new-password"></td>
-      <td style="text-align:center"><input type="checkbox" data-f="disabled"${k.disabled ? " checked" : ""}></td>
-      <td><small>${k.verwendet.map(esc).join("<br>") || "—"}</small></td>
-      <td style="white-space:nowrap"><button class="btn-icon edit" onclick="kontoSpeichern(${i})">💾</button>
+      <td class="feld" data-l="Name"><input type="text" data-f="name" value="${esc(k.name)}"></td>
+      <td data-l="E-Mail"><small>${esc(k.email)}</small></td>
+      <td class="feld" data-l="Passwort"><input type="password" data-f="password" placeholder="${k.passwort ? "unverändert" : "FEHLT"}" autocomplete="new-password"></td>
+      <td data-l="Gesperrt" style="text-align:center"><input type="checkbox" data-f="disabled"${k.disabled ? " checked" : ""}></td>
+      <td data-l="Verwendet"><small>${k.verwendet.map(esc).join("<br>") || "—"}</small></td>
+      <td class="knoepfe" style="white-space:nowrap"><button class="btn-icon edit" title="Speichern" onclick="kontoSpeichern(${i})">💾</button>
         ${k.verwendet.length ? "" : `<button class="btn-icon" onclick="kontoLoeschen(${escJs(k.email)})">✕</button>`}</td>
     </tr>`).join("");
   if (d.offen?.length) setTimeout(() => {
-    if (document.getElementById("admin-tab-konten")?.classList.contains("active")) kontenLaden();
+    if (document.getElementById("admin-tab-konten")?.classList.contains("active") && !adminOffenIn("konten")) kontenLaden();
   }, 20000);
 }
 function kontenMeldung(id, data, ok) {

@@ -272,11 +272,18 @@ Nach Login mit einem Admin-Account: **⚙ ADMIN**-Button oben rechts. Die Reiter
 
 | Gruppe | Reiter |
 |--------|--------|
-| Übersicht | Zustand aller Räume, Dienste und KI-Funker auf einen Blick |
-| Zugang | **Benutzer** (Web-Logins) · **Räume** (anlegen, ändern, ein-/ausschalten, auch auf anderen FRN-Servern) · **FRN-Konten** (zentrale Konten, siehe oben) · **FRN-Server** (Server wechseln, Konto beim SystemManager beantragen) · **Crosslink** |
-| Robert | KI-Funker, Gespräche analysieren, kompletter Prompt, Namens-Antwort |
-| Funk & Audio | Transkription & Archiv, Sprecher-Erkennung |
-| System | KI-Dienste, Dienste & Geräte, Räume & Verbindungen, Ablaufverfolgung |
+| Übersicht | Zustand aller Räume mit Ein-/Ausschalter, Störungen der Dienste, darunter die aktuellen Einstellungen |
+| Zugang | **Räume** (anlegen, ändern, ein-/ausschalten, auch auf anderen FRN-Servern) · **Benutzer** (Web-Logins) · **FRN-Konten** (zentrale Konten, siehe oben) · **FRN-Server** (Server wechseln, Konto beim SystemManager beantragen) · **Crosslink** |
+| Robert | Verhalten, Persona, Quellen, Gedächtnis, Einstellungen je Raum, Namens-Antwort |
+| Gespräche | Gespräche auswerten, Trockentest, Spielwiese, kompletter Prompt, Gesprächs-Debug |
+| KI-Technik | Antwort-Kette & Dienste, Modelle & Schlüssel, Sprachausgabe, GPU-Box |
+| Audio | Transkription & Archiv, Sprecher-Erkennung |
+| System | Dienste & Geräte, Räume & Verbindungen, Ablaufverfolgung |
+
+Das Panel ist auch für Tablet und Handy ausgelegt: Menü und **SPEICHERN** bleiben beim
+Scrollen stehen, selten gebrauchte Karten und lange Erklärungen sind eingeklappt. Ein gelber
+Punkt am Reiter heißt: dort gibt es noch nicht gespeicherte Änderungen. Sie bleiben beim
+Wechsel des Reiters erhalten, beim Schließen des Panels wird nachgefragt.
 
 ## Funkarchiv
 
@@ -436,7 +443,7 @@ Zwei getrennte, unabhängig schaltbare Funktionen greifen darauf zu:
 }
 ```
 
-`ollama_keep_alive`: `0` entlädt das Modell nach jeder Antwort (gut bei geteilter GPU), `"2h"` hält es im RAM (schnellere Antworten auf einem eigenen Server). Alle Bot-Einstellungen sind auch live im **Admin-Panel → KI-FUNKER** editierbar, inkl. Trockentest ohne Senden.
+`ollama_keep_alive`: `0` entlädt das Modell nach jeder Antwort (gut bei geteilter GPU), `"2h"` hält es im RAM (schnellere Antworten auf einem eigenen Server). Alle Bot-Einstellungen sind auch live im **Admin-Panel → Robert** editierbar, inkl. Trockentest ohne Senden.
 
 > **Hinweis zur Fairness:** Ein Bot, der ungefragt in Gespräche funkt, kommt nicht überall gut an. Kläre die Nutzung auf deinem Netz/Kanal vorher ab und halte `cooldown_s` großzügig.
 
@@ -516,7 +523,7 @@ Jedes Audio-Paket im FRN-Protokoll trägt einen `client_idx`, und der Server sch
 
 Damit ist bekannt, **welcher FRN-Client** sendet – aber nicht, wer am Mikrofon spricht. In dieser Installation läuft der Funkverkehr über ein Gateway: Ein Funkgerät hängt per Soundkarte und PTT an einem Raspberry Pi, der als Client Audio ins FRN-Netz schickt. Alle, die auf dem CB-Kanal sprechen, erscheinen im FRN unter dem Namen des Gateways. [`frn_stream.py`](frn_stream.py) speichert den Client-Namen deshalb nicht als Sprecher.
 
-Wer gesprochen hat, wird darum an der **Stimme** erkannt: Die GPU-Box berechnet für jede Aufnahme ein Stimm-Embedding (ECAPA, Port 9005), der Pi vergleicht es mit den angelernten Proben jeder Person. Ein Name wird nur vergeben, wenn die Ähnlichkeit über der Schwelle liegt und der Zweitbeste deutlich dahinter – lieber kein Name als ein falscher. Schwellen und Proben stehen im Admin-Panel unter *Funk & Audio → Sprecher-Erkennung*.
+Wer gesprochen hat, wird darum an der **Stimme** erkannt: Die GPU-Box berechnet für jede Aufnahme ein Stimm-Embedding (ECAPA, Port 9005), der Pi vergleicht es mit den angelernten Proben jeder Person. Ein Name wird nur vergeben, wenn die Ähnlichkeit über der Schwelle liegt und der Zweitbeste deutlich dahinter – lieber kein Name als ein falscher. Schwellen und Proben stehen im Admin-Panel unter *Audio → Sprecher-Erkennung*.
 
 **Grenzen:** Über den bandbegrenzten, verrauschten Funkkanal trifft die Erkennung nur bei einem Teil der Durchsagen sicher (grob ein Drittel); der Rest erscheint als „Funker“. Kurze Durchsagen unter zwei Sekunden brauchen eine höhere Schwelle.
 
