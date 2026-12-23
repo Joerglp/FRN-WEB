@@ -234,7 +234,7 @@ Admin-Reiter: Admin › Zugang › Zello
 | Schlüssel | Typ / Wert | Bedeutung |
 |---|---|---|
 | `enabled` | true | Zello-Brücke an/aus (Dienst `frn-zello`). |
-| `raum` | KI-Raum | FRN-Raum der Brücke. |
+| `raum` | KI-Raum | Stammraum der Brücke. |
 | `kanal` | (gesetzt) | Zello-Kanal der Brücke. |
 | `callsign` | (gesetzt) | Name der Brücke im FRN-Raum (Typ Gateway, daher entscheidet die Stimmerkennung, wer spricht). |
 | `nur_nutzer` | Liste, 0 Einträge | Nur diese Zello-Nutzer weitergeben, leer = alle im Kanal. |

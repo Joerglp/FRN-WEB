@@ -2795,15 +2795,21 @@ body { transition: margin .25s ease; }
         <div class="adm-card-sub">Koppelt einen FRN-Raum mit einem Zello-Kanal, beide Seiten hören sich gegenseitig.
           <b>Achtung:</b> Hängt am Raum ein Funkgerät, gehen Zello-Nutzer darüber auf Sendung.</div>
         <label class="adm-sw"><input type="checkbox" id="ze-enabled">
-          <span class="adm-sw-text">Brücke aktiv
-            <span id="ze-badge" style="font-size:.82rem;padding:2px 8px;border-radius:4px;margin-left:6px"></span></span></label>
+          <span class="adm-sw-text">Brücke eingeschaltet</span></label>
+        <label class="adm-sw"><input type="checkbox" id="ze-funk">
+          <span class="adm-sw-text">Per Funk dazuschalten
+            <small>„Robert, Zello dazuschalten“ holt die Brücke in den Raum, in dem das gesagt wird, „Robert, Zello aus“ schickt sie zurück.</small></span></label>
+        <div style="margin:10px 0 4px;font-size:.88rem">Zustand:
+          <span id="ze-badge" style="font-size:.82rem;padding:2px 8px;border-radius:4px;margin-left:6px"></span></div>
         <div id="ze-status" class="adm-card-sub"></div>
         <div class="adm-fields wide">
-          <div class="form-field"><label>FRN-Raum</label><select id="ze-raum"></select></div>
+          <div class="form-field"><label>Stammraum <small>hier läuft sie ohne Funkbefehl</small></label><select id="ze-raum"></select></div>
           <div class="form-field"><label>Zello-Kanal</label><input type="text" id="ze-kanal"></div>
           <div class="form-field"><label>Name im FRN-Raum</label><input type="text" id="ze-callsign" placeholder="ZELLO, Gateway"></div>
           <div class="form-field"><label>Nur diese Zello-Nutzer <small>Komma-Liste, leer = alle im Kanal</small></label>
             <input type="text" id="ze-nur" autocapitalize="none"></div>
+          <div class="form-field"><label>Zurück in den Stammraum nach <small>Minuten ohne Zello, 0 = nie</small></label>
+            <input type="number" id="ze-zurueck" min="0" max="1440"></div>
         </div>
       </div>
       <div class="adm-card">
@@ -7672,6 +7678,8 @@ function zelloZeigen(d) {
   for (const n of namen) wahl.add(new Option(n, n));
   if (d.raum) wahl.value = d.raum;
   el("enabled").checked = !!d.enabled;
+  el("funk").checked    = d.funkbefehl !== false;
+  el("zurueck").value   = d.funk_zurueck_min ?? 120;
   el("kanal").value     = d.kanal || "";
   el("callsign").value  = d.callsign || "";
   el("nur").value       = (d.nur_nutzer || []).join(", ");
@@ -7690,7 +7698,7 @@ function zelloStatus(d) {
   badge.style.color = d.active ? "#eafff0" : "#bbb";
   let t = "";
   if (d.active && st) {
-    t = "FRN-Raum: " + (st.frn ? "verbunden" : "getrennt") +
+    t = "FRN-Raum " + (st.raum || "") + (d.funk_raum ? " (per Funk geholt)" : "") + ": " + (st.frn ? "verbunden" : "getrennt") +
         " · Zello-Kanal: " + (st.zello ? "online, " + st.nutzer_online + " Nutzer (mit Brücke)" : "offline");
     if (st.fehler) t += " · " + st.fehler;
     if (st.letzter && st.letzter.von) t += " · zuletzt " + st.letzter.von + " aus " + st.letzter.aus +
@@ -7719,6 +7727,7 @@ async function saveZello() {
   const v = id => document.getElementById("ze-" + id).value;
   const body = {
     enabled: document.getElementById("ze-enabled").checked,
+    funkbefehl: document.getElementById("ze-funk").checked, funk_zurueck_min: v("zurueck"),
     raum: v("raum"), kanal: v("kanal"), callsign: v("callsign"),
     nur_nutzer: v("nur").split(",").map(n => n.trim()).filter(Boolean),
     username: v("username"), password: v("password"), issuer: v("issuer"), private_key: v("key"),

@@ -199,6 +199,7 @@ class Bruecke:
         self.anzahl = 0
         self.fehler = ""
         self.verdraengt = False             # Konto wurde woanders angemeldet
+        self.letzter_zello = 0              # Zeit des letzten Durchgangs aus Zello
         self.letzter = {}                   # letzter Durchgang fuer die Anzeige
         self._seq   = 0
         self._antw  = {}                    # seq -> Future
@@ -239,7 +240,8 @@ class Bruecke:
     def _status(self):
         d = {"zeit": int(time.time()), "frn": bool(self.raum._connected),
              "zello": bool(self.online), "nutzer_online": self.anzahl,
-             "fehler": self.fehler, "letzter": self.letzter}
+             "fehler": self.fehler, "letzter": self.letzter,
+             "raum": self.raum.name, "letzter_zello": self.letzter_zello}
         try:
             tmp = STATUS_DATEI.with_name(STATUS_DATEI.name + ".tmp")
             tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
@@ -341,6 +343,8 @@ class Bruecke:
             yield pcm
 
     def _merke(self, richtung: str, von: str):
+        if richtung == "Zello":
+            self.letzter_zello = int(time.time())
         self.letzter = {"aus": richtung, "von": von, "zeit": int(time.time())}
         self._status()
 
@@ -555,7 +559,7 @@ async def main():
     import frn_tx_server as m
     m._ARCHIVE_AVAILABLE = False    # Chat schreibt schon der TX-Server ins Archiv
     frn = cfg.get("frn", {})
-    raum = m.FRNTXRoom(z["raum"], frn.get("server", "localhost"), frn.get("port", 10024),
+    raum = m.FRNTXRoom(z.get("funk_raum") or z["raum"], frn.get("server", "localhost"), frn.get("port", 10024),
                        z.get("frn_email") or "zello@frn.local",
                        z.get("frn_password") or "zello",
                        z.get("callsign") or "ZELLO, Gateway")

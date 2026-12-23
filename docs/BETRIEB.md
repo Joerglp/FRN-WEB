@@ -94,6 +94,7 @@ WantedBy=multi-user.target
 
 Danach `systemctl daemon-reload`, eingeschaltet wird im Admin-Panel unter Zugang › Zello. Benötigt `libopus0` und das Python-Paket `cryptography`. Im Docker-Betrieb gibt es den Dienst nicht.
 
+- **Per Funk:** „Robert, Zello dazuschalten“ holt die Brücke in den Raum, in dem das gesagt wird, „Robert, Zello aus“ schickt sie in den Stammraum zurück. Nach 120 Minuten ohne Zello-Durchgang geht sie von allein zurück (einstellbar). Es ist immer nur ein Raum gekoppelt. Den Befehl kann jeder geben, der im Raum funkt.
 - Trifft ein Durchgang auf eine belegte Seite, wird er gepuffert und danach abgespielt (Wartezeit höchstens 30 s).
 - Das Zello-Konto darf nur die Brücke benutzen: Zello lässt je Konto eine Anmeldung zu. Meldet sich jemand anders damit an, bleibt die Brücke getrennt, bis im Admin neu gespeichert wird.
 - Das kostenlose Zello erlaubt laut Doku nur einen Kanal je Verbindung.

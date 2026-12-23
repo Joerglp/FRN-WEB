@@ -4238,6 +4238,8 @@ class TXServer:
                                                f"✅ {name} ist wieder erreichbar", schwelle=3)
                 # Repeater: ein Gateway, das in den letzten 24 h im Raum war, fehlt seit 5 min
                 jetzt = time.time()
+                await self._zello_ruecklauf()
+                zello_name = self._zello_cfg().get("callsign") or "ZELLO, Gateway"
                 for mount, room in list(self.rooms.items()):
                     if not getattr(room, "_connected", False) or not room._clients:
                         continue           # eigene Verbindung weg: nichts ueber andere sagen
@@ -4250,9 +4252,8 @@ class TXServer:
                         if jetzt - t > 86400:
                             del gw_gesehen[(m, n)]
                             continue
-                        z = cfg.get("zello") or {}
-                        if n == (z.get("callsign") or "ZELLO, Gateway") and not z.get("enabled"):
-                            del gw_gesehen[(m, n)]      # Zello-Bruecke: absichtlich aus
+                        if n == zello_name:
+                            del gw_gesehen[(m, n)]      # wechselt den Raum mit Absicht
                             continue
                         self._stoerung_pruefen(f"gw:{m}:{n}", n in da or jetzt - t < 300,
                                                f"⚠️ Repeater {n} (Raum {room.name}) ist seit über 5 min getrennt",
@@ -4621,6 +4622,174 @@ class TXServer:
             log.debug("Funkbefehl-Quelle: %s", e)
         return quelle
 
+    # ── Zello per Funkbefehl (23.12.) ──────────────────────────────────
+    # "Robert, Zello dazuschalten" holt die Bruecke (frn_zello.py) in den Raum,
+    # in dem das gesagt wurde, "Robert, Zello aus" schickt sie zurueck in ihren
+    # Stammraum. config.json: zello.funk_raum = Raum auf Zeit, zello.raum =
+    # Stammraum. Ohne Durchgang aus Zello geht sie nach funk_zurueck_min zurueck.
+    _ZELLO_WORT = r"(?:zello|cello|sello|zelo|tzello|zellow)\w{0,2}"
+    _ZELLO_FUELL = r"(?:\s+(?:bitte|jetzt|mal|hier|danke|kommen|kommt|over|robert|susi))*\s*$"
+    _ZELLO_AN_RE = re.compile(
+        rf"\b{_ZELLO_WORT}(?:\s+\w+){{0,4}}?\s+(?:an|ein|zu|rein|dazu|hinzu|start|starten|"
+        rf"(?:da|hin)?zu(?:schalten|nehmen|holen)|anschalten|einschalten|anmachen|verbinden|"
+        rf"aktivieren|zuschalte|dazuschalte){_ZELLO_FUELL}|"
+        rf"\b(?:verbinde|aktiviere|starte)\s+(?:\w+\s+){{0,2}}?{_ZELLO_WORT}{_ZELLO_FUELL}")
+    _ZELLO_AUS_RE = re.compile(
+        rf"\b{_ZELLO_WORT}(?:\s+\w+){{0,4}}?\s+(?:aus|ab|weg|raus|stop|stopp|ende|beenden|"
+        rf"abschalten|ausschalten|ausmachen|wegschalten|rausnehmen|rausschmeißen|trennen|"
+        rf"abkoppeln|abmelden){_ZELLO_FUELL}|"
+        rf"\b(?:trenne|beende|stoppe|deaktiviere)\s+(?:\w+\s+){{0,2}}?{_ZELLO_WORT}{_ZELLO_FUELL}")
+    _ZELLO_KEIN_RE = re.compile(r"\b(?:nicht|nie|ist|sind|war|läuft|warum|wieso|weshalb|wie|wer|hatte?|hat)\b")
+
+    def _zello_befehl(self, low: str) -> str | None:
+        """'an' | 'aus' | None. Nur mit Ansprache eines KI-Funkers."""
+        if not re.search(self._ZELLO_WORT, low) or len(low.split()) > 25:
+            return None
+        namen = [n.lower() for n in self._bot_namen()]
+        if not any(re.search(rf"\b{re.escape(n)}\b", low) for n in namen) \
+                or self._namensruf(low, namen) == "erwaehnt":
+            return None
+        for satz in re.split(r"[.!?;]+", low):
+            t = " ".join(re.findall(r"\w+", satz))
+            if self._ZELLO_KEIN_RE.search(t):
+                continue
+            if self._ZELLO_AUS_RE.search(t):
+                return "aus"
+            if self._ZELLO_AN_RE.search(t):
+                return "an"
+        return None
+
+    def _zello_funkbefehl(self, room: "FRNTXRoom", room_name: str, ts: float, low: str) -> bool:
+        """True = der Spruch war ein Zello-Befehl und ist erledigt."""
+        cmd = self._zello_befehl(low)
+        if not cmd:
+            return False
+        z = self._zello_cfg()
+        frn = self.cfg.get("frn") or {}
+        if not z.get("funkbefehl", True) or not z.get("private_key") or time.time() - ts > 120:
+            return False
+        if room.relay or (room.server, int(room.port)) != (
+                frn.get("server", "localhost"), int(frn.get("port", 10024))):
+            log.info("[%s] Zello-Befehl: Raum liegt auf einem fremden Server", room_name)
+            return False
+        self.debug_trace_step(room_name, ts, "Bot-Trigger", "ok",
+                              detail=f"Zello per Funkbefehl: {cmd}", final=True)
+        asyncio.create_task(self._zello_schalten(room, room_name, cmd))
+        return True
+
+    async def _zello_schalten(self, room: "FRNTXRoom", room_name: str, cmd: str):
+        lock = self.__dict__.setdefault("_zello_lock", asyncio.Lock())
+        if lock.locked():
+            return                          # schon dabei
+        async with lock:
+            bot = self._bot_cfg(room_name)
+            z = self._zello_cfg()
+            hier = bool(z.get("enabled")) and (z.get("funk_raum") or z.get("raum")) == room_name
+            log.info("[%s] Zello per Funkbefehl: %s", room_name, cmd)
+            try:
+                if cmd == "aus":
+                    if not hier:
+                        await self._bot_quittung_senden(room, room_name, bot, "Zello ist hier gar nicht dabei.")
+                        return
+                    if not z.get("funk_raum"):
+                        await self._bot_quittung_senden(room, room_name, bot,
+                                                        "Zello gehört fest zu diesem Raum, das geht nur im Admin.")
+                        return
+                    await self._zello_zurueck()
+                    await self._bot_quittung_senden(room, room_name, bot, "Zello ist wieder raus.")
+                    return
+                if hier and self._zello_status().get("zello"):
+                    await self._bot_quittung_senden(room, room_name, bot, "Zello ist schon dabei.")
+                    return
+                if z.get("raum") != room_name:
+                    if not z.get("funk_raum"):
+                        z["funk_vorher_aus"] = not z.get("enabled")
+                    z["funk_raum"], z["funk_seit"] = room_name, int(time.time())
+                z["enabled"] = True
+                self._zello_speichern(z)
+                await self._zello_dienst("enable")
+                await self._zello_dienst("restart")
+                ok = False
+                for _ in range(30):
+                    await asyncio.sleep(0.5)
+                    st = self._zello_status()
+                    ok = bool(st.get("frn") and st.get("zello") and st.get("raum") == room_name)
+                    if ok:
+                        break
+                if ok:
+                    await self._bot_quittung_senden(room, room_name, bot, "Zello ist jetzt dabei.")
+                else:
+                    log.warning("[%s] Zello nicht verbunden: %s", room_name,
+                                self._zello_status().get("fehler") or "keine Meldung")
+                    if z.get("funk_raum"):
+                        await self._zello_zurueck()
+                    await self._bot_quittung_senden(room, room_name, bot, "Zello bekomme ich gerade nicht verbunden.")
+            except Exception as e:
+                log.warning("[%s] Zello-Funkbefehl: %s", room_name, e or type(e).__name__)
+
+    async def _zello_zurueck(self):
+        """Bruecke zurueck in den Stammraum (oder aus, wenn sie vorher aus war)."""
+        z = self._zello_cfg()
+        z.pop("funk_raum", None)
+        z.pop("funk_seit", None)
+        z["enabled"] = not z.pop("funk_vorher_aus", False)
+        self._zello_speichern(z)
+        if z["enabled"]:
+            await self._zello_dienst("restart")
+        else:
+            await self._zello_dienst("disable", "--now")
+
+    async def _zello_ruecklauf(self):
+        """Jede Minute: per Funk geholte Bruecke nach langer Ruhe zuruecknehmen."""
+        try:
+            z = self._zello_cfg()
+            nach = float(z.get("funk_zurueck_min", 120) or 0) * 60
+            if not z.get("funk_raum") or not nach:
+                return
+            zuletzt = max(float(z.get("funk_seit") or 0),
+                          float(self._zello_status().get("letzter_zello") or 0))
+            if time.time() - zuletzt > nach:
+                log.info("[%s] Zello %d min ohne Durchgang -- zurück in %s",
+                         z["funk_raum"], nach // 60, z.get("raum"))
+                await self._zello_zurueck()
+        except Exception as e:
+            log.warning("Zello-Rücklauf: %s", e)
+
+    def _zello_cfg(self) -> dict:
+        """Abschnitt "zello" frisch aus config.json (nie aus dem Speicher: die
+        Zugangsdaten koennen von Hand geaendert worden sein)."""
+        try:
+            return json.loads(Path(self.args.config).read_text(encoding="utf-8")).get("zello") or {}
+        except Exception as e:
+            log.warning("Zello-Einstellungen: %s", e)
+            return {}
+
+    def _zello_speichern(self, z: dict):
+        p = Path(self.args.config)
+        disk = json.loads(p.read_text(encoding="utf-8"))
+        disk["zello"] = z
+        _cfg_atomar(p, disk)
+        self.cfg["zello"] = dict(z)
+
+    @staticmethod
+    def _zello_status() -> dict:
+        """Zustand der laufenden Bruecke, {} wenn sie nicht laeuft."""
+        try:
+            st = json.loads(Path("/run/frn-zello.json").read_text(encoding="utf-8"))
+            return st if time.time() - st.get("zeit", 0) < 30 else {}
+        except (OSError, ValueError):
+            return {}
+
+    @staticmethod
+    async def _zello_dienst(*args):
+        try:
+            return await asyncio.to_thread(
+                subprocess.run, ["systemctl", *args, "frn-zello"],
+                capture_output=True, text=True, timeout=20)
+        except Exception as e:              # z. B. Docker: kein systemctl
+            log.warning("Zello-Dienst (%s): %s", args[0], e)
+            return None
+
     async def _bot_apply_command(self, room: "FRNTXRoom", room_name: str,
                                  bot: dict, cmd: str):
         """Schaltet den Bot per Funkbefehl und quittiert per Stimme."""
@@ -4896,6 +5065,8 @@ class TXServer:
         # Fuer die Telegram-Meldung "wer hat geschaltet" (19.12.)
         self.__dict__.setdefault("_letzter_spruch", {})[room_name] = (callsign, text, ts)
         if self._aus_rueckfrage_pruefen(room, room_name, ts, low):
+            return
+        if self._zello_funkbefehl(room, room_name, ts, low):
             return
         self._mitschreiber_pruefen(room_name, ts, text, bot)
         self._begruessung_pruefen(room, room_name, ts, bot)
@@ -14122,18 +14293,10 @@ class TXServer:
         _, err = await self._require_admin(request)
         if err:
             return err
-        z = self.cfg.setdefault("zello", {})
+        z = self._zello_cfg()
         geheim = ("password", "private_key")
         meldung = ""
-
-        async def dienst(*args):
-            try:
-                return await asyncio.to_thread(
-                    subprocess.run, ["systemctl", *args, "frn-zello"],
-                    capture_output=True, text=True, timeout=20)
-            except Exception as e:          # z. B. Docker: kein systemctl
-                log.warning("Zello-Dienst (%s): %s", args[0], e)
-                return None
+        dienst = self._zello_dienst
 
         if request.method == "POST":
             try:
@@ -14152,6 +14315,15 @@ class TXServer:
                 neu["nur_nutzer"] = [str(n).strip() for n in body["nur_nutzer"] if str(n).strip()]
             if "enabled" in body:
                 neu["enabled"] = bool(body["enabled"])
+            if "funkbefehl" in body:
+                neu["funkbefehl"] = bool(body["funkbefehl"])
+            if "funk_zurueck_min" in body:
+                try:
+                    neu["funk_zurueck_min"] = max(0, min(1440, int(body["funk_zurueck_min"])))
+                except (TypeError, ValueError):
+                    pass
+            for key in ("funk_raum", "funk_seit", "funk_vorher_aus"):
+                neu.pop(key, None)          # Speichern gilt fuer den Stammraum
             if neu.get("enabled"):
                 fehlt = [t for k, t in (("raum", "FRN-Raum"), ("kanal", "Zello-Kanal"),
                                         ("username", "Zello-Benutzer"), ("password", "Zello-Passwort"),
@@ -14168,15 +14340,11 @@ class TXServer:
                     return web.json_response(
                         {"error": "Private Key ist nicht lesbar (mit BEGIN- und END-Zeile einfügen)"}, status=400)
             try:
-                cfg_path = Path(self.args.config)
-                disk = json.loads(cfg_path.read_text(encoding="utf-8"))
-                disk["zello"] = neu
-                _cfg_atomar(cfg_path, disk)
+                self._zello_speichern(neu)
             except Exception as e:
                 return web.json_response(
                     {"error": f"Speichern fehlgeschlagen: {e}"}, status=500)
-            z.clear()
-            z.update(neu)
+            z = neu
             if neu.get("enabled"):
                 await dienst("enable")
                 r = await dienst("restart")     # neue Werte uebernehmen
@@ -14192,12 +14360,9 @@ class TXServer:
         out["active"] = bool(r and r.stdout.strip() == "active")
         out["hinweis"] = meldung
         out["raeume"] = [x.name for x in self.rooms.values() if not x.relay]
-        try:
-            st = json.loads(Path("/run/frn-zello.json").read_text(encoding="utf-8"))
-            if out["active"] and time.time() - st.get("zeit", 0) < 30:
-                out["status"] = st
-        except (OSError, ValueError):
-            pass
+        st = self._zello_status()
+        if out["active"] and st:
+            out["status"] = st
         return web.json_response(out)
 
     async def handle_admin_tts(self, request):
