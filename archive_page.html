@@ -26,13 +26,14 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
   html, body {
-    height: 100%;
     background: var(--bg);
     color: var(--text);
     font-family: 'Share Tech Mono', monospace;
     font-size: 14px;
-    overflow-x: hidden;
   }
+  /* overflow nur am body: an html UND body (dazu height:100%) entstanden zwei
+     Scrollbereiche ineinander, auf dem Tablet blieb das Wischen haengen */
+  body { min-height: 100vh; min-height: 100dvh; overflow-x: hidden; }
 
   /* CRT scanline overlay */
   body::before {
