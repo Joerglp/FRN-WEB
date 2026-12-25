@@ -32,6 +32,7 @@ from pathlib import Path
 
 import aiohttp
 import numpy as np
+from scipy.signal import butter, sosfilt
 
 log = logging.getLogger("frn_zello")
 
@@ -43,6 +44,7 @@ CHAT_MAX     = 400     # laengster Chat-Text Richtung FRN
 RATE_FRN     = 8000
 RATE_ZELLO   = 16000
 PAKET_MS     = 60
+BITRATE      = 32000   # Opus-Vorgabe waeren ~17 kbit/s: bei Rauschen zu wenig
 PAKET_SAMPLES = RATE_ZELLO * PAKET_MS // 1000       # 960
 CODEC_HEADER = base64.b64encode(struct.pack("<HBB", RATE_ZELLO, 1, PAKET_MS)).decode()
 
@@ -63,6 +65,8 @@ def _opus():
     lib.opus_encode.restype  = ctypes.c_int32
     lib.opus_encode.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int,
                                 ctypes.c_char_p, ctypes.c_int32]
+    lib.opus_encoder_ctl.restype = ctypes.c_int      # variadisch: nur feste Argumente
+    lib.opus_encoder_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.opus_encoder_destroy.argtypes = [ctypes.c_void_p]
     lib.opus_encoder_destroy.restype  = None
     lib.opus_decoder_create.restype  = ctypes.c_void_p
@@ -76,6 +80,73 @@ def _opus():
     return lib
 
 
+class Funkfilter:
+    """Funkton fuer Zello aufbereiten: Sprachband, sanfte Rauschminderung, Pegel.
+
+    Gemessen am 25.12. (12 Funksprueche mit echtem Funkrauschen gemischt, Whisper-
+    Wortfehler mittel/stark verrauscht): roh ueber Zello 41/71 %, mit Filter und
+    32 kbit/s 32/59 %, ohne Zello 33/64 %. Der staerkere KI-Filter der GPU-Box
+    (Archiv-Hoerfassung) war mit 53/83 % deutlich schlechter -- hier nicht nehmen."""
+    N, H    = 256, 128      # Fenster 32 ms, Schritt 16 ms bei 8 kHz
+    MINDERN = 8.0           # hoechstens so viele dB weniger Rauschen
+    ANLAUF  = 20            # Schritte (0,3 s) bis zur vollen Wirkung: Satzanfang schonen
+
+    def __init__(self):
+        self.sos = butter(4, [250, 3400], btype="bandpass", fs=RATE_FRN, output="sos")
+        self.zi  = np.zeros((self.sos.shape[0], 2))
+        self.win = np.sqrt(np.hanning(self.N + 1)[:self.N])
+        self.ein, self.aus = np.zeros(self.N - self.H), np.zeros(self.N)
+        self.glatt = self.vor = None
+        self.hist = []
+        self.n = 0
+        self.gain, self.laut = 1.0, 0.0
+
+    def _schritt(self, f):
+        X = np.fft.rfft(f * self.win)
+        P = np.abs(X) ** 2 + 1.0
+        self.glatt = P if self.glatt is None else 0.8 * self.glatt + 0.2 * P
+        self.hist = (self.hist + [self.glatt])[-90:]            # Minimum der letzten ~1,4 s
+        rausch = np.min(self.hist, axis=0) * 1.7
+        pri = np.maximum(P / rausch - 1, 0)
+        if self.vor is not None:
+            pri = 0.96 * self.vor / rausch + 0.04 * pri
+        self.n += 1
+        boden = 10 ** (-self.MINDERN * min(1.0, self.n / self.ANLAUF) / 20)
+        G = np.maximum(pri / (1 + pri), boden)
+        self.vor = G ** 2 * P
+        return np.fft.irfft(X * G) * self.win
+
+    def _pegel(self, y):
+        o = np.empty_like(y)
+        for i in range(0, len(y), 160):
+            t = y[i:i + 160]
+            self.laut = max(float(np.sqrt(np.mean(t * t))), self.laut * 0.995)
+            soll = min(4.0, max(1.0, 4500 / max(self.laut * 0.7, 1.0)))
+            alt = self.gain
+            self.gain += (0.3 if soll < alt else 0.05) * (soll - alt)
+            o[i:i + 160] = t * np.linspace(alt, self.gain, len(t))
+        a = np.abs(o)
+        return np.where(a > 24000, np.sign(o) * (24000 + 8000 * np.tanh((a - 24000) / 8000)), o)
+
+    def feed(self, pcm: bytes) -> bytes:
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+        y, self.zi = sosfilt(self.sos, x, zi=self.zi)
+        b, out = np.concatenate([self.ein, y]), []
+        while len(b) >= self.N:
+            self.aus += self._schritt(b[:self.N])
+            out.append(self.aus[:self.H].copy())
+            self.aus = np.concatenate([self.aus[self.H:], np.zeros(self.H)])
+            b = b[self.H:]
+        self.ein = b
+        if not out:
+            return b""
+        return np.clip(self._pegel(np.concatenate(out)), -32768, 32767).astype("<i2").tobytes()
+
+    def ende(self) -> bytes:
+        """Rest aus dem Fenster holen."""
+        return self.feed(b"\x00" * (2 * self.N))
+
+
 class OpusEncoder:
     """8-kHz-PCM (FRN) -> Opus-Pakete mit 16 kHz, 60 ms."""
 
@@ -85,6 +156,8 @@ class OpusEncoder:
         self.h = lib.opus_encoder_create(RATE_ZELLO, 1, 2048, ctypes.byref(err))  # VOIP
         if err.value or not self.h:
             raise RuntimeError(f"opus_encoder_create: {err.value}")
+        lib.opus_encoder_ctl(self.h, 4002, ctypes.c_int32(BITRATE))   # SET_BITRATE
+        lib.opus_encoder_ctl(self.h, 4010, ctypes.c_int32(10))        # SET_COMPLEXITY
         n = np.arange(-15, 16)
         fir = np.sinc(n * 0.46) * 0.46 * np.hamming(31)
         self.fir  = (fir / fir.sum() * 2).astype(np.float32)
@@ -580,12 +653,13 @@ class Bruecke:
                 sid, ws = d["stream_id"], self.ws
                 kopf = struct.pack(">BII", 1, sid, 0)
                 enc = OpusEncoder(self.lib)
+                filt = Funkfilter() if self.z.get("filter", True) else None
                 self._merke("FRN", dg.von)
                 try:
                     async for pcm in self._takt(dg):
-                        for p in enc.feed(pcm):
+                        for p in enc.feed(filt.feed(pcm) if filt else pcm):
                             await ws.send_bytes(kopf + p)
-                    for p in enc.feed(b"", ende=True):
+                    for p in enc.feed(filt.ende() if filt else b"", ende=True):
                         await ws.send_bytes(kopf + p)
                 finally:
                     if self.ws is ws and ws and not ws.closed:

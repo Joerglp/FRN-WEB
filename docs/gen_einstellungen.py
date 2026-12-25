@@ -118,6 +118,7 @@ NOTIZ = {
  "zello.funk_zurueck_min": "Per Funk geholte Brücke nach so vielen Minuten ohne Zello-Durchgang zurück (Standard 120, 0 = nie).",
  "zello.kanaele": "Weitere Zello-Kanäle, die per Funk wählbar sind.",
  "zello.chat": "Chat zwischen FRN-Raum und Zello-Kanal koppeln (Standard an).",
+ "zello.filter": "Funkton für Zello aufbereiten: Sprachband, sanfte Rauschminderung, Pegel (Standard an).",
  "zello.robert_text": "Antworten von Robert und Susi zusätzlich als Text nach Zello (Standard aus).",
  "zello.funk_kanal": "Kanal auf Zeit, vom Funkbefehl gesetzt.",
  "zello.funk_raum": "Raum auf Zeit, vom Funkbefehl gesetzt.", "zello.funk_seit": "Zeitpunkt des Funkbefehls.", "zello.kanal": "Zello-Kanal der Brücke.",

@@ -14528,7 +14528,7 @@ class TXServer:
                     neu[key] = [str(n).strip() for n in body[key] if str(n).strip()]
             if "enabled" in body:
                 neu["enabled"] = bool(body["enabled"])
-            for key in ("funkbefehl", "chat", "robert_text"):
+            for key in ("funkbefehl", "chat", "robert_text", "filter"):
                 if key in body:
                     neu[key] = bool(body[key])
             if "funk_zurueck_min" in body:
