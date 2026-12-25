@@ -916,6 +916,13 @@ body { transition: margin .25s ease; }
 }
 .admin-msg.ok    { color: var(--green2); }
 .admin-msg.error { color: var(--red); }
+/* Rueckmeldung beim Speichern: Knopf zeigt den Lauf, Einblendung das Ergebnis */
+.btn-save.laeuft { opacity: .65; cursor: progress; }
+#adm-toast { position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 1200; max-width: min(92vw, 560px); padding: 12px 20px; border-radius: 8px; background: var(--panel);
+  border: 2px solid var(--green); color: var(--text); font: 600 1rem 'Rajdhani', sans-serif; pointer-events: none;
+  box-shadow: 0 8px 30px rgba(0,0,0,.6); overflow-wrap: anywhere; }
+#adm-toast.error { border-color: var(--red); }
 
 /* Status tab */
 .status-grid {
@@ -3239,6 +3246,8 @@ let ws = null, audioCtx = null, micSource = null;
 let micStream = null;   // getUserMedia-Stream -- Tracks in stopAudio() beenden
 let _pttGen = 0;        // je Druck/Loslassen +1: erkennt Loslassen waehrend pttStart wartet
 let _pttWartet = false; // pttStart laeuft, PTT_START noch nicht gesendet
+let _nachlauf = false;  // losgelassen, der Server sendet noch den Rest aus dem Puffer
+let _nachdruck = false; // waehrenddessen neu gedrueckt: danach gleich wieder senden
 let workletNode = null, analyser = null;
 let txActive = false, levelTimer = null;
 let clientPollTimer = null;
@@ -3898,6 +3907,7 @@ function connectChatWs(room) {
       _pttGen++; _pttWartet = false;
       setStatus("Verbindung verloren", "error");
     }
+    _nachlauf = _nachdruck = false;
     stopAudio();
     if (clipActive) {   // Clip/Sprachnachricht lief ueber diese Verbindung
       setClipButtonsSending(null);
@@ -4170,6 +4180,7 @@ async function pttStart(e) {
       try { e.target.setPointerCapture(e.pointerId); } catch {}
     }
   }
+  if (_nachlauf) { _nachdruck = true; setStatus("⏳ GLEICH BEREIT...", "busy"); return; }
   if (txActive || clipActive) return;
   txActive = true;
   _applyRxGain();      // sofort stumm schalten (kein Echo durch eigene Stimme)
@@ -4206,9 +4217,9 @@ async function pttStart(e) {
   }
   if (gen !== _pttGen) { aufgeben(); return; }
 
-  // AudioContext ohne feste Rate — der Server resampelt sowieso von beliebiger Rate auf 8 kHz.
+  // AudioContext ohne feste Rate -- tx_processor.js nimmt jede Rate an.
   ctx = new AudioContext();
-  const sampleRate = ctx.sampleRate;
+  const sampleRate = 8000;   // tx_processor.js rechnet schon im Geraet auf 8 kHz um
 
   const room = document.getElementById("room-select").value;
 
@@ -4219,7 +4230,7 @@ async function pttStart(e) {
   if (gen !== _pttGen) { aufgeben(); return; }
 
   try {
-    await ctx.audioWorklet.addModule(`${TX_BASE}/tx_processor.js`);
+    await ctx.audioWorklet.addModule(`${TX_BASE}/tx_processor.js?v=2`);
   } catch(err) {
     aufgeben("AudioWorklet-Fehler: " + err.message); return;
   }
@@ -4243,7 +4254,7 @@ async function pttStart(e) {
   micSource.connect(analyser);
 
   workletNode.port.onmessage = (evt) => {
-    if (ws && ws.readyState === WebSocket.OPEN && txActive) ws.send(evt.data);
+    if (ws && ws.readyState === WebSocket.OPEN && txActive && !_nachlauf) ws.send(evt.data);
   };
   ws.send(JSON.stringify({ cmd: "PTT_START", sampleRate }));
   levelTimer = setInterval(updateLevel, 100);
@@ -4252,6 +4263,10 @@ async function pttStart(e) {
 function pttStop(e) {
   if (e) e.preventDefault();
   _pttGen++;
+  if (_nachlauf) {
+    if (_nachdruck) { _nachdruck = false; setStatus("⏳ REST WIRD GESENDET...", "busy"); }
+    return;
+  }
   if (_pttWartet) {
     // pttStart wartet noch, PTT_START ist nicht raus: nur den Zustand
     // zuruecksetzen (damit ein neuer Druck sofort geht) -- pttStart raeumt
@@ -4264,6 +4279,10 @@ function pttStop(e) {
   if (!txActive && !clipActive) { stopAudio(); return; }
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ cmd: "PTT_STOP" }));
+    if (!clipActive) {   // Mikrofon sofort aus; tx_stopped kommt nach dem Puffer-Rest
+      _nachlauf = true; stopAudio();
+      setStatus("⏳ REST WIRD GESENDET...", "busy");
+    }
   } else {
     // Verbindung schon zu: lokal beenden; ihr onclose verbindet neu
     txActive = false;
@@ -4328,7 +4347,11 @@ function onWsMessage(evt) {
     document.getElementById("ptt-btn").classList.remove("active");
     document.getElementById("led-tx").className = "led";
     setStatus("BEREIT", ""); stopAudio();
+    const nochmal = _nachdruck;
+    _nachlauf = _nachdruck = false;
+    if (nochmal) pttStart();
   } else if (msg.type === "error") {
+    _nachlauf = _nachdruck = false;
     if (window._voiceSending) {
       window._voiceSending = false;
       _voiceBtnReset();
@@ -8556,8 +8579,53 @@ async function kontenJetzt() {
 function showMsg(id, text, cls) {
   const el = document.getElementById(id);
   el.textContent = text; el.className = "admin-msg " + cls;
-  setTimeout(() => { if (el.textContent === text) el.textContent = ""; }, 4000);
+  setTimeout(() => { if (el.textContent === text) el.textContent = ""; }, 6000);
+  if (_speichertGerade && text) admToast(text, cls);
 }
+// Ergebnis beim Speichern immer sichtbar einblenden: die Meldung neben dem Knopf
+// ist klein und liegt je nach Reiter ausserhalb des Bildes
+let _speichertGerade = 0, _toastTimer = null;
+function admToast(text, cls) {
+  let t = document.getElementById("adm-toast");
+  if (!t) {
+    t = document.createElement("div"); t.id = "adm-toast"; t.setAttribute("role", "status");
+    document.body.appendChild(t);
+  }
+  t.textContent = text; t.className = cls === "error" ? "error" : ""; t.hidden = false;
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => { t.hidden = true; }, cls === "error" ? 7000 : 3500);
+}
+// Alle Speichern-Funktionen: Knopf sperren und "SPEICHERT …" zeigen, bis der
+// Server geantwortet hat (Mehrfachklicks stauten sich sonst, 25.12.)
+["saveMySettings", "saveUser", "addUser", "saveRoomEdit", "addRoom", "saveAutoReplyAdmin", "saveTts",
+ "saveBotAdmin", "saveAudioSettings", "saveCrosslink", "saveZello", "saveSpeakerIdSettings",
+ "spielSpeichern", "kontenZuordnungSpeichern", "botRaumSpeichern", "botGruppeNbSpeichern",
+ "kiKetteSpeichern", "botWeitereSpeichern", "kiZusatzSpeichern", "kiSchluessel", "kiZuweisen"].forEach(name => {
+  const alt = window[name];
+  if (typeof alt !== "function") return;
+  window[name] = async function (...a) {
+    const ziel = window.event?.type === "click" ? window.event.target?.closest?.("button") : null;
+    if (ziel?.classList.contains("laeuft")) return;
+    const vorher = ziel?.innerHTML;
+    if (ziel) { ziel.classList.add("laeuft"); ziel.disabled = true; ziel.textContent = "SPEICHERT …"; }
+    // KI-Karten schreiben ihr Ergebnis in ein eigenes Feld statt ueber showMsg
+    const feld = {kiKetteSpeichern: "ki-kette-st", kiZuweisen: "ki-stand", kiSchluessel: "ki-stand",
+                  kiZusatzSpeichern: "ki-zus-st-" + a[0]}[name];
+    if (feld) { const f = document.getElementById(feld); if (f) f.textContent = ""; }
+    _speichertGerade++;
+    try {
+      const erg = await alt.apply(this, a);
+      const txt = feld && document.getElementById(feld)?.textContent;
+      if (txt) admToast(txt, txt.startsWith("Fehler") ? "error" : "ok");
+      return erg;
+    }
+    catch (e) { admToast("Fehler beim Speichern: " + (e?.message || e), "error"); throw e; }
+    finally {
+      _speichertGerade--;
+      if (ziel) { ziel.classList.remove("laeuft"); ziel.disabled = false; ziel.innerHTML = vorher; }
+    }
+  };
+});
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g,"&amp;").replace(/</g,"&lt;")

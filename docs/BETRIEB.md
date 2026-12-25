@@ -71,6 +71,13 @@ Live ansehen: Statusseite `/status` (Dienste, Modelle, Ausweichstufen), Admin �
 - **Nach Neustart der GPU-Box** starten ECAPA (Cron-Watchdog), Rauschfilter (`@reboot`) und gemma4-Vorladen über Cron, die übrigen über systemd; Whisper wird per Timer zwischen den Grafikkarten umgeschaltet (`switch_whisper_gpu.sh`).
 - **Anmeldung „unauthorized“** im Archiv/Admin: Login-Token abgelaufen, neu anmelden.
 
+## Sendetaste im Browser unterwegs
+
+`tx_processor.js` rechnet den Mikrofonton im Gerät auf 8 kHz um (128 kbit/s statt rund 770, 25 Pakete/s).
+Der Server puffert (`web_tx_puffer_ms`, Standard 500) und sendet gleichmäßig 200-ms-Pakete; bei einem Aussetzer hält
+Stille die Sendung offen, weil der FRN-Server nach 1 s ohne Paket abbricht. Ab 6 s Rückstand wird vorn gekürzt.
+Klingt jemand abgehackt: `journalctl -u frn-tx-server | grep "Web-TX"` zeigt je Sendung Aussetzer und größte Lücke.
+
 ## Zello-Brücke
 
 `frn_zello.py` koppelt einen FRN-Raum mit einem Zello-Kanal, in beide Richtungen, über die offizielle [Zello Channel API](https://github.com/zelloptt/zello-channel-api). Gebraucht werden ein eigenes Zello-Konto für die Brücke, ein Kanal und ein Schlüssel von developers.zello.com (Issuer und Private Key). Das 30-Tage-Token von dort ist nicht nötig, die Brücke erzeugt ihre Token selbst.

@@ -1131,6 +1131,95 @@ def _cfg_atomar(pfad, disk) -> None:
         pfad.write_text(text, encoding="utf-8")
 
 
+class WebTxPuffer:
+    """Puffer fuer die Sendetaste im Browser (25.12.): im Mobilfunk kommt der Ton
+    stossweise an. Erst PUFFER_S sammeln, dann gleichmaessig 200-ms-Pakete senden.
+    Reisst der Nachschub ab, haelt Stille die Sendung offen -- der FRN-Server
+    bricht sonst nach 1 s ohne Paket ab (TXtimeout) und Funkgeraete fallen ab."""
+    PUFFER_S = 0.5      # Vorlauf; auch nach einem Aussetzer neu gesammelt
+    MAX_S    = 6.0      # mehr Rueckstand wird vorn gekuerzt
+    STILLE_S = 15.0     # so lange ohne Ton offen halten, dann nicht mehr
+    PAKET_S  = PCM_PACKET_BYTES / 16000
+
+    def __init__(self, conn, puffer_s: float | None = None):
+        self.conn = conn
+        self.puffer_s = self.PUFFER_S if puffer_s is None else puffer_s
+        self._buf = bytearray()
+        self._ende = False
+        self._neu = asyncio.Event()
+        self.ton_s = self.stille_s = self.luecke_max = self.gekuerzt_s = 0.0
+        self.aussetzer = 0
+        self._ts = None
+
+    def dazu(self, pcm: bytes):
+        if self._ende:
+            return
+        jetzt = time.monotonic()
+        if self._ts is not None:
+            self.luecke_max = max(self.luecke_max, jetzt - self._ts)
+        self._ts = jetzt
+        self._buf += pcm
+        zuviel = len(self._buf) - int(self.MAX_S * 16000)
+        if zuviel > 0:
+            zuviel += zuviel % 2
+            del self._buf[:zuviel]
+            self.gekuerzt_s += zuviel / 16000
+        self._neu.set()
+
+    def schluss(self):
+        """Taste losgelassen: Rest noch senden, nichts mehr annehmen."""
+        self._ende = True
+        self._neu.set()
+
+    async def _warte(self, bis: float):
+        self._neu.clear()
+        try:
+            await asyncio.wait_for(self._neu.wait(), max(0.0, bis - time.monotonic()))
+        except asyncio.TimeoutError:
+            pass
+
+    async def laufen(self):
+        """Senden bis schluss(). TX0 ist schon genehmigt, RX0 macht der Aufrufer."""
+        P, T = PCM_PACKET_BYTES, self.PAKET_S
+        vorlauf = max(P, int(self.puffer_s * 16000))
+        sammeln, stumm = True, 0.0
+        takt = time.monotonic() + 0.6 - T   # naechstes Paket; Frist fuer Stille = +T
+        while True:
+            jetzt = time.monotonic()
+            if self._ende and not self._buf:
+                return
+            if sammeln and (self._ende or len(self._buf) >= vorlauf):
+                sammeln = False
+                # ein Paket Vorsprung, damit die Gegenstelle nicht leer laeuft
+                takt = max(takt, jetzt - T) if self.ton_s else jetzt - T
+            if not sammeln and (self._ende or len(self._buf) >= P):
+                if jetzt < takt:
+                    await asyncio.sleep(takt - jetzt)
+                    continue
+                teil = bytes(self._buf[:P])
+                del self._buf[:P]
+                self.ton_s += len(teil) / 16000
+                stumm = 0.0
+                await self.conn.send_pcm(teil.ljust(P, b"\x00"))
+            else:                           # Nachschub fehlt: bis zur Frist warten
+                if jetzt < takt + T * 0.75:
+                    await self._warte(takt + T * 0.75)
+                    continue
+                if not sammeln:
+                    sammeln = True
+                    self.aussetzer += 1
+                if stumm < self.STILLE_S:
+                    stumm += T
+                    self.stille_s += T
+                    await self.conn.send_pcm(b"\x00" * P)
+            takt = max(takt + T, time.monotonic() - T)
+
+    def bericht(self) -> str:
+        return (f"{self.ton_s:.1f} s Ton, {self.aussetzer} Aussetzer "
+                f"({self.stille_s:.1f} s Stille), groesste Luecke {self.luecke_max:.2f} s"
+                + (f", {self.gekuerzt_s:.1f} s gekuerzt" if self.gekuerzt_s else ""))
+
+
 class TXServer:
     def __init__(self, args):
         self.args       = args
@@ -4794,8 +4883,8 @@ class TXServer:
                     z["funk_raum"], z["funk_seit"] = room_name, int(time.time())
                 z["enabled"] = True
                 self._zello_speichern(z)
-                await self._zello_dienst("enable")
                 await self._zello_dienst("restart")
+                self._autostart_setzen("frn-zello", True)
                 ok = False
                 for _ in range(30):
                     await asyncio.sleep(0.5)
@@ -4827,7 +4916,8 @@ class TXServer:
         if z["enabled"]:
             await self._zello_dienst("restart")
         else:
-            await self._zello_dienst("disable", "--now")
+            await self._zello_dienst("stop")
+            self._autostart_setzen("frn-zello", False)
 
     async def _zello_ruecklauf(self):
         """Jede Minute: per Funk geholte Bruecke nach langer Ruhe zuruecknehmen."""
@@ -4879,6 +4969,36 @@ class TXServer:
         except Exception as e:              # z. B. Docker: kein systemctl
             log.warning("Zello-Dienst (%s): %s", args[0], e)
             return None
+
+    def _autostart_setzen(self, unit: str, an: bool):
+        """Autostart eines Dienstes im Hintergrund nachziehen, nur wenn noetig:
+        "systemctl enable/disable" liest alle Units neu ein und dauert hier ueber
+        10 s -- der Speichern-Knopf stand so lange ohne Antwort da (25.12.)."""
+        self._autostart_soll = getattr(self, "_autostart_soll", {})
+        self._autostart_soll[unit] = an
+        self._autostart_lock = getattr(self, "_autostart_lock", None) or asyncio.Lock()
+
+        async def _nachziehen():
+            async with self._autostart_lock:
+                soll = self._autostart_soll[unit]      # letzter Wunsch gilt
+                try:
+                    r = await asyncio.to_thread(
+                        subprocess.run, ["systemctl", "is-enabled", unit],
+                        capture_output=True, text=True, timeout=30)
+                    if (r.stdout.strip() == "enabled") == soll:
+                        return
+                    r = await asyncio.to_thread(
+                        subprocess.run, ["systemctl", "enable" if soll else "disable", unit],
+                        capture_output=True, text=True, timeout=90)
+                    if r.returncode:
+                        log.warning("Autostart %s: %s", unit, r.stderr.strip()[:200])
+                except Exception as e:
+                    log.warning("Autostart %s: %s", unit, e)
+
+        t = asyncio.create_task(_nachziehen())
+        self._autostart_tasks = getattr(self, "_autostart_tasks", set())
+        self._autostart_tasks.add(t)                   # sonst raeumt der GC ihn ab
+        t.add_done_callback(self._autostart_tasks.discard)
 
     async def _bot_apply_command(self, room: "FRNTXRoom", room_name: str,
                                  bot: dict, cmd: str):
@@ -14361,9 +14481,9 @@ class TXServer:
             try:
                 # In einem Thread: bis zu 15 s haette sonst der ganze Server
                 # gestanden (PTT, Bot, alle Seiten)
-                aktion = "enable" if cl.get("enabled") else "disable"
+                aktion = "start" if cl.get("enabled") else "stop"
                 await asyncio.to_thread(
-                    subprocess.run, ["systemctl", aktion, "--now", "frn-crosslink"],
+                    subprocess.run, ["systemctl", aktion, "frn-crosslink"],
                     capture_output=True, timeout=15)
             except Exception as e:
                 log.warning("Crosslink-Dienst konnte nicht umgeschaltet werden: %s", e)
@@ -14372,6 +14492,8 @@ class TXServer:
             subprocess.run, ["systemctl", "is-active", "frn-crosslink"],
             capture_output=True, text=True, timeout=10)
         active = r.stdout.strip() == "active"
+        if request.method == "POST":
+            self._autostart_setzen("frn-crosslink", bool(cl.get("enabled")))
         out = dict(cl)
         out["password"] = self._CROSSLINK_MASK if cl.get("password") else ""
         out["active"] = active
@@ -14437,15 +14559,14 @@ class TXServer:
                 return web.json_response(
                     {"error": f"Speichern fehlgeschlagen: {e}"}, status=500)
             z = neu
-            if neu.get("enabled"):
-                await dienst("enable")
-                r = await dienst("restart")     # neue Werte uebernehmen
-            else:
-                r = await dienst("disable", "--now")
+            # restart uebernimmt neue Werte
+            r = await dienst("restart" if neu.get("enabled") else "stop")
             if r is None or r.returncode:
                 meldung = "Gespeichert, aber der Dienst frn-zello ließ sich nicht schalten."
 
         r = await dienst("is-active")
+        if request.method == "POST":
+            self._autostart_setzen("frn-zello", bool(z.get("enabled")))
         out = {k: v for k, v in z.items() if k not in geheim and not k.startswith(("_", "frn_"))}
         for key in geheim:
             out[key] = self._CROSSLINK_MASK if z.get(key) else ""
@@ -15952,7 +16073,8 @@ class TXServer:
             js_path = Path(__file__).parent / "tx_processor.js"
         if js_path.exists():
             return web.FileResponse(js_path, headers={
-                "Content-Type": "application/javascript"
+                "Content-Type": "application/javascript",
+                "Cache-Control": "no-cache",
             })
         return web.Response(status=404, text="tx_processor.js not found")
 
@@ -17773,7 +17895,8 @@ class TXServer:
 
         in_tx        = False
         waiting_tx   = False          # TX beantragt, Genehmigung ausstehend
-        pre_buf: list[bytes] = []     # PCM-Puffer während der Wartezeit
+        puffer: WebTxPuffer | None = None   # Ton der Sendetaste, siehe WebTxPuffer
+        sender: asyncio.Task | None = None  # sendet den Puffer im Takt
         _tx_approval_task = None
         src_rate     = 48000
         native_buf   = np.array([], dtype=np.float32)
@@ -17807,8 +17930,11 @@ class TXServer:
                         src_rate     = int(data.get("sampleRate", 48000))
                         native_block = max(1, int(block_8k * src_rate / 8000))
                         native_buf   = np.array([], dtype=np.float32)
-                        pre_buf      = []
 
+                        if in_tx or waiting_tx:      # Rest der letzten Sendung laeuft noch
+                            await ws.send_json({"type": "error",
+                                                "msg": "Letzte Sendung läuft noch"})
+                            continue
                         if room._tx_lock.locked():
                             await ws.send_json({"type": "error",
                                                 "msg": "Raum belegt (jemand sendet)"})
@@ -17818,10 +17944,38 @@ class TXServer:
                         # (asyncio.Lock.acquire() ist atomisch wenn Lock frei ist)
                         await room._tx_lock.acquire()
                         waiting_tx = True
+                        try:
+                            puffer_s = min(3.0, max(0.0, float(
+                                self.cfg.get("web_tx_puffer_ms", 500)) / 1000))
+                        except (TypeError, ValueError):
+                            puffer_s = WebTxPuffer.PUFFER_S
+                        puffer = WebTxPuffer(None, puffer_s)
                         await ws.send_json({"type": "tx_waiting"})
 
-                        async def _request_and_notify():
-                            nonlocal in_tx, waiting_tx, pre_buf, user_tx_conn, tx_conn
+                        async def _puffer_senden(p, conn):
+                            """Puffer senden, danach Sendung beenden und melden."""
+                            nonlocal in_tx
+                            try:
+                                await p.laufen()
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as e:
+                                log.warning("[%s] Web-TX abgebrochen: %s", room.name, e)
+                            finally:
+                                try:
+                                    await conn.end_tx()
+                                except Exception:
+                                    pass
+                                _web_ende()
+                                in_tx = False
+                                log.info("[%s] Web-TX %s: %s", room.name, callsign, p.bericht())
+                            try:
+                                await ws.send_json({"type": "tx_stopped"})
+                            except Exception:
+                                pass              # Verbindung schon zu
+
+                        async def _request_and_notify(p=puffer):
+                            nonlocal in_tx, waiting_tx, sender, user_tx_conn, tx_conn
                             ok = False
                             try:
                                 try:
@@ -17839,18 +17993,13 @@ class TXServer:
                                 if ok:
                                     in_tx = True
                                     _web_start()
-                                    for chunk in pre_buf:
-                                        await tx_conn.send_pcm(chunk)
-                                    pre_buf = []
+                                    p.conn = tx_conn
+                                    sender = asyncio.create_task(_puffer_senden(p, tx_conn))
                                     try:
                                         await ws.send_json({"type": "tx_active", "beep": True})
                                     except Exception:
-                                        # WS already closed — release TX immediately
-                                        await tx_conn.end_tx()
-                                        _web_ende()
-                                        in_tx = False
+                                        p.schluss()   # WS schon zu
                                 elif not asyncio.current_task().cancelled():
-                                    pre_buf = []
                                     await ws.send_json({"type": "error",
                                                         "msg": "TX nicht genehmigt (Kanal belegt)"})
                             except asyncio.CancelledError:
@@ -17863,6 +18012,11 @@ class TXServer:
                                     pass
 
                         _tx_approval_task = asyncio.create_task(_request_and_notify())
+
+                    elif cmd == "PTT_STOP" and sender and not sender.done():
+                        # Rest aus dem Puffer geht noch raus, dann meldet der
+                        # Sender selbst tx_stopped
+                        puffer.schluss()
 
                     elif cmd == "PTT_STOP":
                         was_active = in_tx or waiting_tx
@@ -18073,26 +18227,17 @@ class TXServer:
                 elif msg.type == web.WSMsgType.BINARY:
                     if not in_tx and not waiting_tx:
                         continue
-                    pcm_in = np.frombuffer(msg.data, dtype="<i2").astype(np.float32)
-                    if src_rate == 8000:
-                        pcm_8k = np.clip(self._tx_agc(agc_state, pcm_in),
-                                         -32768, 32767).astype("<i2").tobytes()
-                        if waiting_tx:
-                            pre_buf.append(pcm_8k)
-                        else:
-                            await tx_conn.send_pcm(pcm_8k)
-                    else:
-                        native_buf = np.append(native_buf, pcm_in)
-                        while len(native_buf) >= native_block:
-                            chunk      = native_buf[:native_block]
-                            native_buf = native_buf[native_block:]
-                            resampled  = sp_resample(chunk, block_8k)
-                            pcm_bytes  = np.clip(self._tx_agc(agc_state, resampled),
-                                                 -32768, 32767).astype("<i2").tobytes()
-                            if waiting_tx:
-                                pre_buf.append(pcm_bytes)
-                            else:
-                                await tx_conn.send_pcm(pcm_bytes)
+                    if puffer is None:
+                        continue
+                    native_buf = np.append(native_buf, np.frombuffer(
+                        msg.data[:len(msg.data) // 2 * 2], dtype="<i2").astype(np.float32))
+                    while len(native_buf) >= native_block:      # 20 ms
+                        chunk      = native_buf[:native_block]
+                        native_buf = native_buf[native_block:]
+                        if native_block != block_8k:            # alte Seite: volle Rate
+                            chunk = sp_resample(chunk, block_8k)
+                        puffer.dazu(np.clip(self._tx_agc(agc_state, chunk),
+                                            -32768, 32767).astype("<i2").tobytes())
 
                 elif msg.type in (web.WSMsgType.ERROR, web.WSMsgType.CLOSE):
                     break
@@ -18107,7 +18252,17 @@ class TXServer:
             # This covers both: in_tx (TX active) and waiting_tx (TX0 sent,
             # TX_APPROVE not yet received). Without RX0 the FRN server keeps
             # the client locked in TX-pending state and won't approve the next TX0.
-            if in_tx or waiting_tx:
+            if sender and not sender.done():
+                # Verbindung weg: was schon da ist, noch kurz aussenden; der
+                # Sender beendet die Sendung selbst (auch beim Abbruch)
+                puffer.schluss()
+                try:
+                    await asyncio.wait_for(sender, timeout=2.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    sender.cancel()
+                except Exception:
+                    pass
+            elif in_tx or waiting_tx:
                 try:
                     await tx_conn.end_tx()
                     _web_ende()

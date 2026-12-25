@@ -1,6 +1,6 @@
 # HTTP-API des TX-Servers
 
-*Automatisch erzeugt mit `python3 docs/gen_api.py` (Stand 23.12.2026), 121 Routen.*
+*Automatisch erzeugt mit `python3 docs/gen_api.py` (Stand 25.12.2026), 121 Routen.*
 Anmeldung: Token im Header/Query (Login über `/api/login`); „Admin“ braucht ein Admin-Konto (`_require_admin`). Einstellungsschlüssel: siehe `EINSTELLUNGEN.md`.
 
 | Pfad | Methode | Zugriff | Handler | Zweck |

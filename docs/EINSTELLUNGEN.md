@@ -1,6 +1,6 @@
 # Einstellungen – wo steht was, wo wird es geregelt
 
-*Automatisch erzeugt mit `python3 docs/gen_einstellungen.py` (Stand 23.12.2026). Nicht von Hand ändern – Änderungen gehören in den Code bzw. die Admin-Seite, danach Skript neu laufen lassen.*
+*Automatisch erzeugt mit `python3 docs/gen_einstellungen.py` (Stand 25.12.2026). Nicht von Hand ändern – Änderungen gehören in den Code bzw. die Admin-Seite, danach Skript neu laufen lassen.*
 Geheimnisse (Token, Passwörter, API-Schlüssel) stehen hier nie im Klartext.
 
 ## 1. Wo liegt welche Datei
@@ -242,6 +242,11 @@ Admin-Reiter: Admin › Zugang › Zello
 | `password` | (geheim) |  |
 | `issuer` | (geheim) | Issuer von developers.zello.com. |
 | `private_key` | (geheim) | Private Key dazu; daraus erzeugt die Brücke ihre Anmeldetoken selbst. |
+| `kanaele` | Liste, 0 Einträge | Weitere Zello-Kanäle, die per Funk wählbar sind. |
+| `funkbefehl` | true | „Robert, Zello dazuschalten“ / „Robert, Zello aus“ erlaubt (Standard an). |
+| `chat` | true | Chat zwischen FRN-Raum und Zello-Kanal koppeln (Standard an). |
+| `robert_text` | false | Antworten von Robert und Susi zusätzlich als Text nach Zello (Standard aus). |
+| `funk_zurueck_min` | 120 | Per Funk geholte Brücke nach so vielen Minuten ohne Zello-Durchgang zurück (Standard 120, 0 = nie). |
 
 ### `voice` (ohne bot / auto_reply / spielwiese)
 

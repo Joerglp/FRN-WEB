@@ -111,6 +111,7 @@ NOTIZ = {
  "whisper.remote_url": "Whisper-Dienst auf der GPU-Box. Leer = lokal auf dem Pi (langsam).",
  "whisper.initial_prompt": "Text, der Whisper vorangestellt wird (Namen, Orte).",
  "whisper.hotwords": "Rufnamen/Begriffe, die Whisper bevorzugen soll.",
+ "web_tx_puffer_ms": "Puffer der Sendetaste im Browser in ms (Standard 500, 0 bis 3000). Gleicht Stocker im Mobilfunk aus, verzögert die Sendung um denselben Wert.",
  "zello.enabled": "Zello-Brücke an/aus (Dienst `frn-zello`).",
  "zello.raum": "Stammraum der Brücke.",
  "zello.funkbefehl": "„Robert, Zello dazuschalten“ / „Robert, Zello aus“ erlaubt (Standard an).",
